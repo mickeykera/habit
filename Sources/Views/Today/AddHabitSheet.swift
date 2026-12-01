@@ -2,8 +2,6 @@ import SwiftUI
 import SwiftData
 
 struct AddHabitSheet: View {
-
-struct AddHabitSheet: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(SupabaseSyncService.self) private var syncService
