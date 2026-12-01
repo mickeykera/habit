@@ -108,9 +108,9 @@ fun MainScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    LaunchedEffect(syncService.isConfigured) {
+    LaunchedEffect(syncService.isAuthenticated, syncService.isConfigured) {
         LocalJsonStore.restoreIfNeeded(context, habitDao)
-        if (syncService.isConfigured) {
+        if (syncService.isConfigured && syncService.isAuthenticated) {
             syncService.syncWithLocalDb(habitDao)
         }
         LocalJsonStore.save(context, habitDao)

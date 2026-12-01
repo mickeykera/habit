@@ -201,31 +201,27 @@ final class SupabaseSyncService {
         return String((0..<6).map { _ in characters.randomElement()! })
     }
 
-    // MARK: - Automatic Cloud Session
+    // MARK: - Authenticated Cloud Session
 
-    /// Restores an existing Supabase session or signs in anonymously so cloud sync works out of the box.
+    /// Restores an existing email-authenticated Supabase session. Cloud sync only runs once signed in.
     func ensureSession() async -> Bool {
         guard let client else { return false }
 
         if let session = try? await client.auth.session {
             applySession(session)
-            try? await ensureUser()
-            return true
-        }
-
-        if let session = try? await client.auth.signInAnonymously() {
-            applySession(session)
-            try? await ensureUser()
-            return true
+            if isAuthenticated {
+                try? await ensureUser()
+                return true
+            }
         }
 
         return false
     }
 
     private func applySession(_ session: Session) {
-        hasCloudSession = true
         let email = session.user.email
         let isPermanent = !(session.user.isAnonymous) && !(email ?? "").isEmpty
+        hasCloudSession = isPermanent
         isAuthenticated = isPermanent
         currentUserEmail = email
         if isPermanent {
@@ -241,7 +237,6 @@ final class SupabaseSyncService {
     // MARK: - Auth
 
     /// Sign up with email, password, and display name using Supabase Auth.
-    /// If an anonymous cloud session is active, links the credentials to keep existing habits and friends.
     func signUp(email: String, password: String, displayName: String) async throws {
         guard let client else {
             throw NSError(domain: "Supabase", code: 400, userInfo: [NSLocalizedDescriptionKey: "Built-in cloud sync is not configured in AppConfig."])
@@ -250,39 +245,20 @@ final class SupabaseSyncService {
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if hasCloudSession && !isAuthenticated {
-            do {
-                _ = try await client.auth.update(
-                    user: UserAttributes(
-                        email: trimmedEmail,
-                        password: password,
-                        data: ["display_name": .string(trimmedName)]
-                    )
-                )
-                self.displayName = trimmedName.isEmpty ? "Habit Tracker" : trimmedName
-                self.currentUserEmail = trimmedEmail
-                self.isAuthenticated = true
-                self.hasCloudSession = true
-                UserDefaults.standard.set(self.displayName, forKey: "displayName")
-                UserDefaults.standard.set(self.currentUserEmail, forKey: "currentUserEmail")
-                UserDefaults.standard.set(true, forKey: "is_authenticated")
-                try? await ensureUser()
-                return
-            } catch {
-                // Fall back to creating a fresh account if anonymous linking is rejected
-            }
-        }
-
         let response = try await client.auth.signUp(
             email: trimmedEmail,
             password: password,
             data: ["display_name": .string(trimmedName)]
         )
 
+        guard response.session != nil else {
+            throw NSError(domain: "Supabase", code: 401, userInfo: [NSLocalizedDescriptionKey: "Account created. Please confirm your email before signing in."])
+        }
+
         self.displayName = trimmedName.isEmpty ? "Habit Tracker" : trimmedName
         self.currentUserEmail = trimmedEmail
         self.isAuthenticated = true
-        self.hasCloudSession = response.session != nil
+        self.hasCloudSession = true
         UserDefaults.standard.set(self.displayName, forKey: "displayName")
         UserDefaults.standard.set(self.currentUserEmail, forKey: "currentUserEmail")
         UserDefaults.standard.set(true, forKey: "is_authenticated")
@@ -330,15 +306,14 @@ final class SupabaseSyncService {
         UserDefaults.standard.removeObject(forKey: "currentUserEmail")
     }
 
-    /// Retrieve the current authenticated/anonymous user's ID, initializing an anonymous session if needed.
+    /// Retrieve the current email-authenticated user's ID, or nil if not signed in.
     private func currentUserID() async -> UUID? {
         guard let client else { return nil }
-        if let session = try? await client.auth.session {
+        if let session = try? await client.auth.session,
+           !(session.user.isAnonymous),
+           !(session.user.email ?? "").isEmpty {
             hasCloudSession = true
-            return session.user.id
-        }
-        if let session = try? await client.auth.signInAnonymously() {
-            applySession(session)
+            isAuthenticated = true
             return session.user.id
         }
         return nil

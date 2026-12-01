@@ -74,7 +74,9 @@ struct ContentView: View {
         }
         .task(id: syncService.isAuthenticated) {
             LocalJSONStore.restoreIfNeeded(modelContext: modelContext)
-            await syncService.syncWithLocalStore(modelContext: modelContext)
+            if syncService.isAuthenticated {
+                await syncService.syncWithLocalStore(modelContext: modelContext)
+            }
             LocalJSONStore.save(modelContext: modelContext)
         }
     }

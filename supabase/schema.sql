@@ -256,7 +256,7 @@ CREATE POLICY "user_preferences_delete" ON user_preferences
     FOR DELETE USING (auth.uid() = user_id);
 
 -- ============================================================
--- ENABLE ANONYMOUS AUTH
+-- EMAIL AUTHENTICATION
 -- ============================================================
--- NOTE: You must also enable "Anonymous Sign-ins" in the
--- Supabase Dashboard → Authentication → Providers → Anonymous.
+-- NOTE: Cloud sync runs automatically once a user signs up or signs in
+-- with their email account (Dashboard → Authentication → Providers → Email).

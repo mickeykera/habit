@@ -70,7 +70,7 @@ struct SettingsView: View {
                         unauthenticatedHeaderCard
                     }
 
-                    // Grouped Flat #F7F6F6 Cards for Habit Manager, Preferences, Friends Sync, Data & Backup
+                    // Grouped Flat #F7F6F6 Cards for Habit Manager, Preferences, Data & Backup
                     groupedSettingsCard
 
                     // About Card
@@ -168,31 +168,18 @@ struct SettingsView: View {
                         .font(.hostGrotesk(.regular, size: 12))
                         .foregroundStyle(Color.mutedText)
                 }
-
-                Text("Friend Code: \(syncService.friendCode)")
-                    .font(.hostGrotesk(.regular, size: 12))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.mutedText)
             }
 
             Spacer()
 
-            // Pill button to copy 6-char Friend Code
-            Button {
-                UIPasteboard.general.string = syncService.friendCode
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "doc.on.doc")
-                    Text("Copy")
-                }
-                .font(.hostGrotesk(.medium, size: 12))
-                .foregroundStyle(Color.cobaltBlue)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(Color.cardSurface)
-                .clipShape(Capsule())
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(Color.green)
+                    .frame(width: 7, height: 7)
+                Text("Synced")
+                    .font(.hostGrotesk(.medium, size: 11))
+                    .foregroundStyle(Color.mutedText)
             }
-            .buttonStyle(AppPillButtonStyle())
         }
         .padding(14)
         .background(Color.pageGround)
@@ -325,7 +312,7 @@ struct SettingsView: View {
                     .foregroundStyle(Color.secondaryText)
             }
 
-            Text("Built with SwiftUI, SwiftData, and automatic Supabase cloud sync. Only anonymized aggregate completion counts are shared with friends.")
+            Text("Built with SwiftUI, SwiftData, local JSON backup, and automatic Supabase cloud sync when signed in.")
                 .font(.hostGrotesk(.regular, size: 12))
                 .foregroundStyle(Color.mutedText)
                 .lineSpacing(2)
