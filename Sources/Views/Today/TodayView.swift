@@ -19,6 +19,7 @@ struct TodayView: View {
     @State private var selectedDate: Date = Calendar.current.startOfDay(for: .now)
     @State private var selectedFilter: TodayFilter = .all
     @State private var showAddSheet = false
+    @State private var editingHabit: Habit?
 
     private var scheduledHabits: [Habit] {
         let calendar = Calendar.current
@@ -153,7 +154,10 @@ struct TodayView: View {
                                 },
                                 onSlip: habit.type == .quit ? {
                                     markSlip(for: habit)
-                                } : nil
+                                } : nil,
+                                onEdit: {
+                                    editingHabit = habit
+                                }
                             )
                         }
                     }
@@ -169,6 +173,9 @@ struct TodayView: View {
         }
         .sheet(isPresented: $showAddSheet) {
             AddHabitSheet()
+        }
+        .sheet(item: $editingHabit) { habit in
+            AddHabitSheet(habit: habit)
         }
     }
 

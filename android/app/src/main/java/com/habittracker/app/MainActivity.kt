@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.habittracker.app.data.AppDatabase
 import com.habittracker.app.data.Habit
 import com.habittracker.app.data.LocalJsonStore
+import com.habittracker.app.notifications.ReminderScheduler
 import com.habittracker.app.service.SupabaseSyncService
 import com.habittracker.app.theme.CardBrush
 import com.habittracker.app.theme.CardSurface
@@ -77,8 +78,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Initialize Firebase SDK
+        // Initialize Firebase SDK & notification channel
         FirebaseApp.initializeApp(this)
+        ReminderScheduler.createNotificationChannel(this)
 
         val database = AppDatabase.getInstance(this)
         val habitDao = database.habitDao()
@@ -114,6 +116,7 @@ fun MainScreen(
             syncService.syncWithLocalDb(habitDao)
         }
         LocalJsonStore.save(context, habitDao)
+        ReminderScheduler.rescheduleAll(context, habitDao)
     }
 
     val navItems = listOf(
@@ -213,14 +216,17 @@ fun MainScreen(
         if (showAddHabitDialog) {
             AddHabitDialog(
                 onDismiss = { showAddHabitDialog = false },
-                onSave = { title, type, days ->
+                onSave = { title, type, days, rHour, rMin ->
                     scope.launch {
                         val newHabit = Habit(
                             title = title,
                             type = type.value,
-                            scheduleDays = days.joinToString(",")
+                            scheduleDays = days.joinToString(","),
+                            reminderHour = rHour,
+                            reminderMinute = rMin
                         )
                         habitDao.insertHabit(newHabit)
+                        ReminderScheduler.scheduleHabitReminder(context, newHabit)
                         LocalJsonStore.save(context, habitDao)
                         if (syncService.isConfigured) {
                             syncService.syncHabit(newHabit)

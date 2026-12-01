@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
-import UserNotifications
+
+struct AddHabitSheet: View {
 
 struct AddHabitSheet: View {
     @Environment(\.modelContext) private var modelContext
@@ -268,13 +269,9 @@ struct AddHabitSheet: View {
         }
 
         if hasReminder {
-            scheduleNotification(
-                title: trimmedTitle,
-                scheduleDays: scheduleDays,
-                time: reminderTime
-            )
-        } else if let habit = existingHabit {
-            removeNotifications(for: habit.id)
+            ReminderManager.scheduleNotifications(for: savedHabit)
+        } else {
+            ReminderManager.removeNotifications(for: savedHabit.id)
         }
 
         dismiss()
@@ -285,7 +282,7 @@ struct AddHabitSheet: View {
         habit.isArchived = true
         try? modelContext.save()
         LocalJSONStore.save(modelContext: modelContext)
-        removeNotifications(for: habit.id)
+        ReminderManager.removeNotifications(for: habit.id)
         if syncService.isConfigured {
             let cal = Calendar.current
             let rHour = habit.reminderTime.map { cal.component(.hour, from: $0) }
@@ -308,7 +305,7 @@ struct AddHabitSheet: View {
     private func deleteHabit() {
         guard let habit = existingHabit else { return }
         let habitID = habit.id
-        removeNotifications(for: habitID)
+        ReminderManager.removeNotifications(for: habitID)
         modelContext.delete(habit)
         try? modelContext.save()
         LocalJSONStore.save(modelContext: modelContext)
@@ -316,58 +313,6 @@ struct AddHabitSheet: View {
             Task { await syncService.deleteHabit(id: habitID) }
         }
         dismiss()
-    }
-
-    // MARK: - Notifications
-
-    private func scheduleNotification(title: String, scheduleDays: [Int], time: Date) {
-        let center = UNUserNotificationCenter.current()
-
-        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
-            guard granted else { return }
-
-            let calendar = Calendar.current
-            let hour = calendar.component(.hour, from: time)
-            let minute = calendar.component(.minute, from: time)
-
-            let habitId = existingHabit?.id.uuidString ?? UUID().uuidString
-            center.removePendingNotificationRequests(withIdentifiers:
-                (0..<7).map { "\(habitId)-\($0)" }
-            )
-
-            let daysToSchedule = scheduleDays.isEmpty ? Array(0..<7) : scheduleDays
-
-            for day in daysToSchedule {
-                var dateComponents = DateComponents()
-                dateComponents.weekday = day + 1
-                dateComponents.hour = hour
-                dateComponents.minute = minute
-
-                let trigger = UNCalendarNotificationTrigger(
-                    dateMatching: dateComponents,
-                    repeats: true
-                )
-
-                let content = UNMutableNotificationContent()
-                content.title = "HabitTracker"
-                content.body = "Time for: \(title)"
-                content.sound = .default
-
-                let request = UNNotificationRequest(
-                    identifier: "\(habitId)-\(day)",
-                    content: content,
-                    trigger: trigger
-                )
-
-                center.add(request)
-            }
-        }
-    }
-
-    private func removeNotifications(for id: UUID) {
-        let center = UNUserNotificationCenter.current()
-        let ids = (0..<7).map { "\(id.uuidString)-\($0)" }
-        center.removePendingNotificationRequests(withIdentifiers: ids)
     }
 }
 
