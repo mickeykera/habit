@@ -6,6 +6,7 @@ struct HabitRowView: View {
     let log: HabitLog?
     let onToggle: () -> Void
     var onSlip: (() -> Void)?
+    var onEdit: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -71,6 +72,22 @@ struct HabitRowView: View {
                                 .background(isCompleted ? Color.cobaltBlue.opacity(0.12) : Color.pageGround)
                                 .clipShape(Capsule())
                         }
+
+                        if let reminderTime = habit.reminderTime {
+                            HStack(spacing: 3) {
+                                Image(systemName: "bell.fill")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(Color.cobaltBlue)
+                                Text(reminderTime, style: .time)
+                                    .font(.hostGrotesk(.medium, size: 10))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.secondaryText)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background(Color.pageGround)
+                            .clipShape(Capsule())
+                        }
                     }
                 }
 
@@ -126,6 +143,15 @@ struct HabitRowView: View {
                         Text("Slip")
                     }
                     .tint(.red)
+                }
+            }
+        }
+        .contextMenu {
+            if let onEdit {
+                Button {
+                    onEdit()
+                } label: {
+                    Label("Edit Habit & Reminder", systemImage: "bell")
                 }
             }
         }

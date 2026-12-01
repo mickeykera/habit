@@ -78,6 +78,7 @@ struct ContentView: View {
                 await syncService.syncWithLocalStore(modelContext: modelContext)
             }
             LocalJSONStore.save(modelContext: modelContext)
+            ReminderManager.rescheduleAll(modelContext: modelContext)
         }
     }
 

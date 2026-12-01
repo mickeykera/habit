@@ -1,0 +1,129 @@
+package com.habittracker.app.notifications
+
+import android.Manifest
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.habittracker.app.MainActivity
+import com.habittracker.app.R
+import com.habittracker.app.data.AppDatabase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import kotlin.math.absoluteValue
+
+class ReminderReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val pendingResult = goAsync()
+        val appContext = context.applicationContext
+
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                ReminderScheduler.createNotificationChannel(appContext)
+                val dao = AppDatabase.getInstance(appContext).habitDao()
+                val today = LocalDate.now()
+                val todayString = today.toString()
+                val zeroBasedWeekday = today.dayOfWeek.value % 7
+
+                when (intent.action) {
+                    ReminderScheduler.ACTION_HABIT_REMINDER -> {
+                        val habitId = intent.getStringExtra(ReminderScheduler.EXTRA_HABIT_ID) ?: return@launch
+                        val habit = dao.getHabitById(habitId) ?: return@launch
+                        if (habit.isArchived || habit.reminderHour == null || habit.reminderMinute == null) {
+                            return@launch
+                        }
+
+                        if (habit.isScheduledOn(zeroBasedWeekday)) {
+                            val log = dao.getLog(habit.id, todayString)
+                            if (log?.isCompleted != true) {
+                                postNotification(
+                                    context = appContext,
+                                    notificationId = habit.id.hashCode().absoluteValue + 100,
+                                    title = "HabitTracker",
+                                    body = "Time for: ${habit.title}"
+                                )
+                            }
+                        }
+
+                        ReminderScheduler.scheduleHabitReminder(appContext, habit)
+                    }
+
+                    ReminderScheduler.ACTION_DAILY_REMINDER -> {
+                        val prefs = appContext.getSharedPreferences("habit_tracker_prefs", Context.MODE_PRIVATE)
+                        if (!prefs.getBoolean("daily_reminder_enabled", false)) return@launch
+
+                        val scheduledToday = dao.getAllHabits()
+                            .filter { !it.isArchived && it.isScheduledOn(zeroBasedWeekday) }
+                        val incompleteCount = scheduledToday.count { habit ->
+                            dao.getLog(habit.id, todayString)?.isCompleted != true
+                        }
+
+                        if (scheduledToday.isEmpty() || incompleteCount > 0) {
+                            val body = when {
+                                scheduledToday.isEmpty() -> "Don't forget to check your habits today!"
+                                incompleteCount == 1 -> "1 habit left to complete today."
+                                else -> "$incompleteCount habits left to complete today."
+                            }
+                            postNotification(
+                                context = appContext,
+                                notificationId = 99_001,
+                                title = "HabitTracker",
+                                body = body
+                            )
+                        }
+
+                        val hour = prefs.getInt("daily_reminder_hour", 9)
+                        val minute = prefs.getInt("daily_reminder_minute", 0)
+                        ReminderScheduler.scheduleDailyReminder(appContext, hour, minute)
+                    }
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    private fun postNotification(
+        context: Context,
+        notificationId: Int,
+        title: String,
+        body: String
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            notificationId,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(contentIntent)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(notificationId, notification)
+    }
+}
