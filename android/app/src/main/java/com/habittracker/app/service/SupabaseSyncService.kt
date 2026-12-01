@@ -123,77 +123,22 @@ class SupabaseSyncService(context: Context) {
     }
 
     /**
-     * Ensures a valid Supabase session (existing, refreshed, or anonymous) so cloud sync runs automatically.
+     * Ensures a valid email-authenticated Supabase session (refreshing token if needed).
+     * Cloud sync only runs after the user signs up or signs in with their email account.
      */
     suspend fun ensureSession(): Boolean = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext false
+        if (!isConfigured || !isAuthenticated) return@withContext false
         val nowSec = System.currentTimeMillis() / 1000L
-        if (hasCloudSession) {
-            if (tokenExpiresAt == 0L || nowSec < tokenExpiresAt - 60L) {
-                return@withContext true
-            }
-            if (refreshSessionSync()) {
-                return@withContext true
-            }
-            if (isAuthenticated) {
-                return@withContext false
-            }
+        if (tokenExpiresAt == 0L || nowSec < tokenExpiresAt - 60L) {
+            return@withContext true
         }
-
-        try {
-            val endpoint = "$supabaseUrl/auth/v1/signup"
-            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                setRequestProperty("apikey", supabaseAnonKey)
-                setRequestProperty("Content-Type", "application/json")
-                doOutput = true
-            }
-            OutputStreamWriter(conn.outputStream).use { it.write("{}") }
-            val code = conn.responseCode
-            if (code in 200..299) {
-                val json = JSONObject(readBody(conn, code))
-                if (saveAuthTokens(json)) {
-                    ensureProfile()
-                    return@withContext true
-                }
-            }
-        } catch (_: Exception) {
-        }
-        false
+        refreshSessionSync()
     }
 
     suspend fun signUp(email: String, pass: String, name: String): Result<Unit> = withContext(Dispatchers.IO) {
         if (!isConfigured) return@withContext Result.failure(Exception("Built-in cloud sync is not configured in AppConfig."))
         val trimmedEmail = email.trim()
         val trimmedName = name.trim()
-
-        // If user already has an anonymous cloud session, upgrade it so existing habits/friends stay attached
-        if (hasCloudSession && !isAuthenticated) {
-            try {
-                val updateEndpoint = "$supabaseUrl/auth/v1/user"
-                val updateConn = (URL(updateEndpoint).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "PUT"
-                    setRequestProperty("apikey", supabaseAnonKey)
-                    setRequestProperty("Authorization", "Bearer $accessToken")
-                    setRequestProperty("Content-Type", "application/json")
-                    doOutput = true
-                }
-                val updatePayload = JSONObject().apply {
-                    put("email", trimmedEmail)
-                    put("password", pass)
-                    put("data", JSONObject().apply { put("display_name", trimmedName) })
-                }
-                OutputStreamWriter(updateConn.outputStream).use { it.write(updatePayload.toString()) }
-                if (updateConn.responseCode in 200..299) {
-                    currentUserEmail = trimmedEmail
-                    if (trimmedName.isNotBlank()) displayName = trimmedName
-                    isAuthenticated = true
-                    ensureProfile()
-                    return@withContext Result.success(Unit)
-                }
-            } catch (_: Exception) {
-            }
-        }
 
         try {
             val endpoint = "$supabaseUrl/auth/v1/signup"
