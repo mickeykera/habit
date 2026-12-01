@@ -78,6 +78,10 @@ class SupabaseSyncService(context: Context) {
         get() = prefs.getBoolean("is_authenticated", false) && accessToken.isNotBlank() && currentUserId.isNotBlank()
         set(value) = prefs.edit().putBoolean("is_authenticated", value).apply()
 
+    var isProRemote: Boolean
+        get() = prefs.getBoolean("is_pro_remote", false)
+        set(value) = prefs.edit().putBoolean("is_pro_remote", value).apply()
+
     val hasCloudSession: Boolean
         get() = accessToken.isNotBlank() && currentUserId.isNotBlank()
 
@@ -253,6 +257,50 @@ class SupabaseSyncService(context: Context) {
         if (ensureSession()) {
             ensureProfile()
         }
+    }
+
+    suspend fun syncProStatus(isPro: Boolean) = withContext(Dispatchers.IO) {
+        isProRemote = isPro
+        if (!ensureSession()) return@withContext
+        try {
+            val endpoint = "$supabaseUrl/rest/v1/profiles?id=eq.$currentUserId"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PATCH"
+                setRequestProperty("apikey", supabaseAnonKey)
+                setRequestProperty("Authorization", "Bearer $accessToken")
+                setRequestProperty("Content-Type", "application/json")
+                doOutput = true
+            }
+            val payload = JSONObject().apply {
+                put("is_pro", isPro)
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+            conn.responseCode
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun fetchProStatus(): Boolean = withContext(Dispatchers.IO) {
+        if (!ensureSession()) return@withContext isProRemote
+        try {
+            val endpoint = "$supabaseUrl/rest/v1/profiles?select=is_pro&id=eq.$currentUserId&limit=1"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("apikey", supabaseAnonKey)
+                setRequestProperty("Authorization", "Bearer $accessToken")
+            }
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val arr = JSONArray(readBody(conn, code))
+                if (arr.length() > 0) {
+                    val pro = arr.getJSONObject(0).optBoolean("is_pro", false)
+                    isProRemote = pro
+                    return@withContext pro
+                }
+            }
+        } catch (_: Exception) {
+        }
+        isProRemote
     }
 
     private fun ensureProfile() {
