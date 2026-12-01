@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -50,6 +51,7 @@ import com.habittracker.app.data.HabitLog
 import com.habittracker.app.data.HabitType
 import com.habittracker.app.data.LocalJsonStore
 import com.habittracker.app.domain.StreakCalculator
+import com.habittracker.app.notifications.ReminderScheduler
 import com.habittracker.app.theme.CardBrush
 import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
@@ -85,6 +87,7 @@ fun TodayScreen(
     var selectedDate by remember { mutableStateOf(LocalDate.now()) }
     var selectedFilter by remember { mutableStateOf(TodayFilter.ALL) }
     var showFilterMenu by remember { mutableStateOf(false) }
+    var editingHabit by remember { mutableStateOf<Habit?>(null) }
 
     val activeHabits by habitDao.getActiveHabits().collectAsState(initial = emptyList())
     val allLogs by habitDao.getAllLogs().collectAsState(initial = emptyList())
@@ -336,22 +339,58 @@ fun TodayScreen(
                                 maxLines = 1
                             )
                             Spacer(modifier = Modifier.height(3.dp))
-                            if (habit.habitType == HabitType.QUIT) {
-                                InverseBadge("QUIT")
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isDone) CobaltBlue.copy(alpha = 0.1f) else PageGround)
-                                        .border(1.dp, if (isDone) CobaltBlue.copy(alpha = 0.3f) else Hairline, RoundedCornerShape(8.dp))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = if (isDone) "1/1" else "0/1",
-                                        fontSize = 11.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = if (isDone) CobaltBlue else MutedText
-                                    )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (habit.habitType == HabitType.QUIT) {
+                                    InverseBadge("QUIT")
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isDone) CobaltBlue.copy(alpha = 0.1f) else PageGround)
+                                            .border(1.dp, if (isDone) CobaltBlue.copy(alpha = 0.3f) else Hairline, RoundedCornerShape(8.dp))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isDone) "1/1" else "0/1",
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = if (isDone) CobaltBlue else MutedText
+                                        )
+                                    }
+                                }
+
+                                if (habit.reminderHour != null && habit.reminderMinute != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(PageGround)
+                                            .border(1.dp, Hairline, RoundedCornerShape(8.dp))
+                                            .clickable { editingHabit = habit }
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Notifications,
+                                            contentDescription = "Reminder",
+                                            tint = CobaltBlue,
+                                            modifier = Modifier.size(10.dp)
+                                        )
+                                        Spacer(modifier = Modifier.size(3.dp))
+                                        Text(
+                                            text = String.format(
+                                                java.util.Locale.getDefault(),
+                                                "%02d:%02d",
+                                                habit.reminderHour,
+                                                habit.reminderMinute
+                                            ),
+                                            fontSize = 10.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = SecondaryText
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -377,5 +416,30 @@ fun TodayScreen(
                 }
             }
         }
+    }
+
+    editingHabit?.let { habitToEdit ->
+        AddHabitDialog(
+            existingHabit = habitToEdit,
+            onDismiss = { editingHabit = null },
+            onSave = { title, type, days, rHour, rMin ->
+                scope.launch {
+                    val updated = habitToEdit.copy(
+                        title = title,
+                        type = type.value,
+                        scheduleDays = days.joinToString(","),
+                        reminderHour = rHour,
+                        reminderMinute = rMin
+                    )
+                    habitDao.updateHabit(updated)
+                    ReminderScheduler.scheduleHabitReminder(context, updated)
+                    LocalJsonStore.save(context, habitDao)
+                    syncService?.let { service ->
+                        if (service.isConfigured) service.syncHabit(updated)
+                    }
+                }
+                editingHabit = null
+            }
+        )
     }
 }

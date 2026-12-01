@@ -1,6 +1,5 @@
 import SwiftUI
 import SwiftData
-import UserNotifications
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
@@ -24,6 +23,7 @@ struct SettingsView: View {
     @State private var showPreferencesSheet = false
     @State private var showDataBackupSheet = false
     @State private var showAuthSheet = false
+    @State private var editingHabit: Habit?
 
     @Query private var habits: [Habit]
     @Query private var habitLogs: [HabitLog]
@@ -340,17 +340,33 @@ struct SettingsView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(habit.title)
                                     .font(.hostGrotesk(.medium, size: 15))
-                                Text(habit.type == .quit ? "Quit Habit" : "Build Habit")
-                                    .font(.hostGrotesk(.regular, size: 11))
-                                    .foregroundStyle(Color.mutedText)
+                                HStack(spacing: 4) {
+                                    Text(habit.type == .quit ? "Quit Habit" : "Build Habit")
+                                    if let rTime = habit.reminderTime {
+                                        Text("·")
+                                        Text(rTime, style: .time)
+                                    }
+                                }
+                                .font(.hostGrotesk(.regular, size: 11))
+                                .foregroundStyle(Color.mutedText)
                             }
 
                             Spacer()
 
                             Button {
+                                editingHabit = habit
+                            } label: {
+                                Image(systemName: "bell")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(Color.cobaltBlue)
+                            }
+                            .buttonStyle(.borderless)
+
+                            Button {
                                 withAnimation { habit.isArchived = true }
                                 try? modelContext.save()
                                 LocalJSONStore.save(modelContext: modelContext)
+                                ReminderManager.removeNotifications(for: habit.id)
                                 syncHabitToCloud(habit)
                             } label: {
                                 Image(systemName: "archivebox")
@@ -365,6 +381,7 @@ struct SettingsView: View {
                         for index in indexSet {
                             let target = active[index]
                             let targetID = target.id
+                            ReminderManager.removeNotifications(for: targetID)
                             modelContext.delete(target)
                             if syncService.isConfigured {
                                 Task { await syncService.deleteHabit(id: targetID) }
@@ -390,6 +407,7 @@ struct SettingsView: View {
                                     withAnimation { habit.isArchived = false }
                                     try? modelContext.save()
                                     LocalJSONStore.save(modelContext: modelContext)
+                                    ReminderManager.scheduleNotifications(for: habit)
                                     syncHabitToCloud(habit)
                                 }
                                 .font(.hostGrotesk(.medium, size: 12))
@@ -406,6 +424,9 @@ struct SettingsView: View {
                     Button("Done") { showHabitManager = false }
                         .foregroundStyle(Color.cobaltBlue)
                 }
+            }
+            .sheet(item: $editingHabit) { habit in
+                AddHabitSheet(habit: habit)
             }
         }
     }
@@ -535,40 +556,26 @@ struct SettingsView: View {
     }
 
     private func requestNotificationPermission() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+        Task {
+            let granted = await ReminderManager.requestPermission()
             if granted {
                 scheduleDailyReminder()
             } else {
-                DispatchQueue.main.async {
-                    dailyReminderEnabled = false
-                }
+                dailyReminderEnabled = false
             }
         }
     }
 
     private func scheduleDailyReminder() {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: ["dailyReminder"])
-
-        var components = DateComponents()
-        components.hour = dailyReminderHour
-        components.minute = dailyReminderMinute
-
-        let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
-        let content = UNMutableNotificationContent()
-        content.title = "HabitTracker"
-        content.body = "Don't forget to check your habits today!"
-        content.sound = .default
-
-        let request = UNNotificationRequest(identifier: "dailyReminder", content: content, trigger: trigger)
-        center.add(request)
+        ReminderManager.scheduleDailyReminder(hour: dailyReminderHour, minute: dailyReminderMinute)
     }
 
     private func cancelDailyReminder() {
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["dailyReminder"])
+        ReminderManager.cancelDailyReminder()
     }
 
     private func resetAllData() {
+        ReminderManager.removeAllHabitNotifications(for: habits)
         for log in habitLogs {
             modelContext.delete(log)
         }
@@ -636,6 +643,7 @@ struct SettingsView: View {
 
         guard let data = try? Data(contentsOf: url) else { return }
         LocalJSONStore.importBackup(from: data, modelContext: modelContext)
+        ReminderManager.rescheduleAll(modelContext: modelContext)
         if syncService.isConfigured {
             Task { await syncService.syncWithLocalStore(modelContext: modelContext) }
         }

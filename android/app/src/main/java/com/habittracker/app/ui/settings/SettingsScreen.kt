@@ -1,10 +1,16 @@
 package com.habittracker.app.ui.settings
 
+import android.Manifest
+import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.text.format.DateFormat
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,6 +54,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,12 +73,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.habittracker.app.data.Habit
 import com.habittracker.app.data.HabitDao
 import com.habittracker.app.data.LocalJsonStore
+import com.habittracker.app.notifications.ReminderScheduler
 import com.habittracker.app.service.SupabaseSyncService
+import com.habittracker.app.ui.today.AddHabitDialog
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
+import java.util.Locale
 import com.habittracker.app.ui.auth.AuthScreen
 import com.habittracker.app.theme.CardBrush
 import com.habittracker.app.theme.CardSurface
@@ -106,14 +117,36 @@ fun SettingsScreen(
     var showResetDialog by remember { mutableStateOf(false) }
     var showNameDialog by remember { mutableStateOf(false) }
     var newDisplayName by remember { mutableStateOf(syncService.displayName) }
+    var editingHabit by remember { mutableStateOf<Habit?>(null) }
 
     val prefs = remember { context.getSharedPreferences("habit_tracker_prefs", Context.MODE_PRIVATE) }
     var hapticsEnabled by remember { mutableStateOf(prefs.getBoolean("haptics_enabled", true)) }
+    var dailyReminderEnabled by remember { mutableStateOf(prefs.getBoolean("daily_reminder_enabled", false)) }
+    var dailyReminderHour by remember { mutableIntStateOf(prefs.getInt("daily_reminder_hour", 9)) }
+    var dailyReminderMinute by remember { mutableIntStateOf(prefs.getInt("daily_reminder_minute", 0)) }
     val weekStartKey = remember {
         LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString()
     }
     val allHabits by habitDao.getAllHabitsFlow().collectAsState(initial = emptyList())
     val allLogs by habitDao.getAllLogs().collectAsState(initial = emptyList())
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            dailyReminderEnabled = true
+            prefs.edit().putBoolean("daily_reminder_enabled", true).apply()
+            ReminderScheduler.scheduleDailyReminder(context, dailyReminderHour, dailyReminderMinute)
+            scope.launch {
+                LocalJsonStore.save(context, habitDao)
+                if (syncService.isConfigured) syncService.syncPreferences()
+            }
+        } else {
+            dailyReminderEnabled = false
+            prefs.edit().putBoolean("daily_reminder_enabled", false).apply()
+            ReminderScheduler.cancelDailyReminder(context)
+        }
+    }
 
     val importJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -127,6 +160,7 @@ fun SettingsScreen(
                 }
                 if (text != null) {
                     val count = LocalJsonStore.importJson(context, habitDao, text)
+                    ReminderScheduler.rescheduleAll(context, habitDao)
                     if (syncService.isConfigured) {
                         syncService.syncWithLocalDb(habitDao)
                     }
@@ -586,6 +620,90 @@ fun SettingsScreen(
                         )
                     }
                     Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Daily Reminder", fontSize = 14.sp, color = PrimaryText)
+                            Text("Remind me about incomplete habits.", fontSize = 12.sp, color = MutedText)
+                        }
+                        Switch(
+                            checked = dailyReminderEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    dailyReminderEnabled = enabled
+                                    prefs.edit().putBoolean("daily_reminder_enabled", enabled).apply()
+                                    if (enabled) {
+                                        ReminderScheduler.scheduleDailyReminder(context, dailyReminderHour, dailyReminderMinute)
+                                    } else {
+                                        ReminderScheduler.cancelDailyReminder(context)
+                                    }
+                                    scope.launch {
+                                        LocalJsonStore.save(context, habitDao)
+                                        if (syncService.isConfigured) {
+                                            syncService.syncPreferences()
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
+                    if (dailyReminderEnabled) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(CardSurface)
+                                .border(1.dp, Hairline, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    TimePickerDialog(
+                                        context,
+                                        { _, h, m ->
+                                            dailyReminderHour = h
+                                            dailyReminderMinute = m
+                                            prefs.edit()
+                                                .putInt("daily_reminder_hour", h)
+                                                .putInt("daily_reminder_minute", m)
+                                                .apply()
+                                            ReminderScheduler.scheduleDailyReminder(context, h, m)
+                                            scope.launch {
+                                                LocalJsonStore.save(context, habitDao)
+                                                if (syncService.isConfigured) {
+                                                    syncService.syncPreferences()
+                                                }
+                                            }
+                                        },
+                                        dailyReminderHour,
+                                        dailyReminderMinute,
+                                        DateFormat.is24HourFormat(context)
+                                    ).show()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Notifications, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text("Reminder Time", fontSize = 13.sp, color = PrimaryText)
+                            }
+                            Text(
+                                text = String.format(Locale.getDefault(), "%02d:%02d", dailyReminderHour, dailyReminderMinute),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = CobaltBlue
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
                     Text("Week Start Day", fontSize = 14.sp, color = PrimaryText)
                     Text("Monday (ISO 8601)", fontSize = 12.sp, color = MutedText)
                 }
@@ -630,8 +748,24 @@ fun SettingsScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(habit.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = PrimaryText)
-                                    Text(habit.habitType.displayName, fontSize = 11.sp, color = MutedText)
+                                    val reminderLabel = if (habit.reminderHour != null && habit.reminderMinute != null) {
+                                        " · " + String.format(Locale.getDefault(), "%02d:%02d", habit.reminderHour, habit.reminderMinute)
+                                    } else {
+                                        ""
+                                    }
+                                    Text("${habit.habitType.displayName}$reminderLabel", fontSize = 11.sp, color = MutedText)
                                 }
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Edit Habit",
+                                    tint = CobaltBlue,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clickable {
+                                            editingHabit = habit
+                                        }
+                                )
+                                Spacer(modifier = Modifier.size(12.dp))
                                 Icon(
                                     imageVector = Icons.Default.Archive,
                                     contentDescription = "Archive",
@@ -642,6 +776,7 @@ fun SettingsScreen(
                                             scope.launch {
                                                 val updated = habit.copy(isArchived = true)
                                                 habitDao.updateHabit(updated)
+                                                ReminderScheduler.cancelHabitReminder(context, updated.id)
                                                 LocalJsonStore.save(context, habitDao)
                                                 if (syncService.isConfigured) syncService.syncHabit(updated)
                                             }
@@ -656,6 +791,7 @@ fun SettingsScreen(
                                         .size(20.dp)
                                         .clickable {
                                             scope.launch {
+                                                ReminderScheduler.cancelHabitReminder(context, habit.id)
                                                 habitDao.deleteHabit(habit)
                                                 LocalJsonStore.save(context, habitDao)
                                                 if (syncService.isConfigured) syncService.deleteHabit(habit.id)
@@ -687,6 +823,7 @@ fun SettingsScreen(
                                             scope.launch {
                                                 val updated = habit.copy(isArchived = false)
                                                 habitDao.updateHabit(updated)
+                                                ReminderScheduler.scheduleHabitReminder(context, updated)
                                                 LocalJsonStore.save(context, habitDao)
                                                 if (syncService.isConfigured) syncService.syncHabit(updated)
                                             }
@@ -701,6 +838,7 @@ fun SettingsScreen(
                                         .size(20.dp)
                                         .clickable {
                                             scope.launch {
+                                                ReminderScheduler.cancelHabitReminder(context, habit.id)
                                                 habitDao.deleteHabit(habit)
                                                 LocalJsonStore.save(context, habitDao)
                                                 if (syncService.isConfigured) syncService.deleteHabit(habit.id)
@@ -820,6 +958,7 @@ fun SettingsScreen(
                 Button(
                     onClick = {
                         scope.launch {
+                            ReminderScheduler.cancelAll(context, habitDao)
                             habitDao.deleteAllLogs()
                             habitDao.deleteAllHabits()
                             LocalJsonStore.clear(context, habitDao)
@@ -858,11 +997,35 @@ fun SettingsScreen(
                         if (syncService.isConfigured) {
                             syncService.syncWithLocalDb(habitDao)
                         }
+                        ReminderScheduler.rescheduleAll(context, habitDao)
                     }
                 },
                 onDismiss = { showAuthDialog = false }
             )
         }
+    }
+
+    editingHabit?.let { habitToEdit ->
+        AddHabitDialog(
+            existingHabit = habitToEdit,
+            onDismiss = { editingHabit = null },
+            onSave = { title, type, days, rHour, rMin ->
+                scope.launch {
+                    val updated = habitToEdit.copy(
+                        title = title,
+                        type = type.value,
+                        scheduleDays = days.joinToString(","),
+                        reminderHour = rHour,
+                        reminderMinute = rMin
+                    )
+                    habitDao.updateHabit(updated)
+                    ReminderScheduler.scheduleHabitReminder(context, updated)
+                    LocalJsonStore.save(context, habitDao)
+                    if (syncService.isConfigured) syncService.syncHabit(updated)
+                }
+                editingHabit = null
+            }
+        )
     }
 }
 
