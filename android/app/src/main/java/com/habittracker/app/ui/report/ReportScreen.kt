@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -47,26 +45,28 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.habittracker.app.data.Habit
 import com.habittracker.app.data.HabitDao
-import com.habittracker.app.theme.CardBrush
+import com.habittracker.app.domain.StreakCalculator
 import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
-import com.habittracker.app.theme.CobaltEnamelBrush
 import com.habittracker.app.theme.CobaltLabel
-import com.habittracker.app.theme.GoldMedalBrush
 import com.habittracker.app.theme.Hairline
 import com.habittracker.app.theme.MutedText
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
-import com.habittracker.app.theme.ReverseBevel
 import com.habittracker.app.theme.SecondaryText
-import com.habittracker.app.theme.TopLightBevel
-import com.habittracker.app.theme.WellBrush
-import com.habittracker.app.ui.components.HairlineDivider
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
+import kotlin.math.roundToInt
 
 enum class ReportTab {
     WEEKLY, MONTHLY, YEARLY
+}
+
+private enum class ReportCellState {
+    COMPLETED, MISSED, NOT_SCHEDULED
 }
 
 @Composable
@@ -77,10 +77,17 @@ fun ReportScreen(habitDao: HabitDao) {
         val monday = today.minusDays(((today.dayOfWeek.value + 6) % 7).toLong())
         mutableStateOf(monday)
     }
+    var selectedMonth by remember { mutableStateOf(YearMonth.now()) }
     var selectedYear by remember { mutableIntStateOf(LocalDate.now().year) }
 
     val habits by habitDao.getActiveHabits().collectAsState(initial = emptyList())
+    val allLogs by habitDao.getAllLogs().collectAsState(initial = emptyList())
+    val logsByHabit = remember(allLogs) { allLogs.groupBy { it.habitId } }
+    val completedKeys = remember(allLogs) {
+        allLogs.filter { it.isCompleted }.map { it.habitId to it.dateString }.toSet()
+    }
     val dayLabels = listOf("M", "T", "W", "T", "F", "S", "S")
+    val dayFullNames = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
     Column(
         modifier = Modifier
@@ -105,11 +112,7 @@ fun ReportScreen(habitDao: HabitDao) {
                         .weight(1f)
                         .clip(CircleShape)
                         .then(
-                            if (isSelected) {
-                                Modifier.background(CobaltBlue)
-                            } else {
-                                Modifier
-                            }
+                            if (isSelected) Modifier.background(CobaltBlue) else Modifier
                         )
                         .clickable { selectedTab = tab }
                         .padding(vertical = 8.dp),
@@ -133,9 +136,10 @@ fun ReportScreen(habitDao: HabitDao) {
         ) {
             when (selectedTab) {
                 ReportTab.WEEKLY -> {
-                    // Week Switcher < dd/MM ~ dd/MM >
                     val weekEnd = selectedWeekStart.plusDays(6)
+                    val weekDates = (0..6).map { selectedWeekStart.plusDays(it.toLong()) }
                     val fmt = DateTimeFormatter.ofPattern("dd/MM")
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -158,7 +162,32 @@ fun ReportScreen(habitDao: HabitDao) {
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Ruled Matrix Card
+                    var totalScheduled = 0
+                    var totalDone = 0
+                    var bestDayName = "Monday"
+                    var bestDayRate = -1.0
+
+                    weekDates.forEachIndexed { idx, date ->
+                        val wk = date.dayOfWeek.value % 7
+                        val sched = habits.filter { it.isScheduledOn(wk) }
+                        if (sched.isNotEmpty()) {
+                            val dateStr = date.toString()
+                            val done = sched.count { (it.id to dateStr) in completedKeys }
+                            totalScheduled += sched.size
+                            totalDone += done
+                            val r = done.toDouble() / sched.size
+                            if (r > bestDayRate) {
+                                bestDayRate = r
+                                bestDayName = dayFullNames[idx]
+                            }
+                        }
+                    }
+                    val metPercent = if (totalScheduled > 0) ((totalDone.toDouble() / totalScheduled) * 100).roundToInt() else 0
+                    val bestDayPercent = (maxOf(0.0, bestDayRate) * 100).roundToInt()
+                    val bestStreak = habits.maxOfOrNull { h ->
+                        StreakCalculator.calculateStreak(h, weekEnd, logsByHabit[h.id].orEmpty())
+                    } ?: 0
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -166,7 +195,6 @@ fun ReportScreen(habitDao: HabitDao) {
                             .background(CardSurface)
                             .padding(14.dp)
                     ) {
-                        // Header
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -182,11 +210,28 @@ fun ReportScreen(habitDao: HabitDao) {
                             }
                         }
 
-                        // Rows
                         if (habits.isEmpty()) {
                             Text("No habits found", fontSize = 13.sp, color = MutedText, modifier = Modifier.padding(vertical = 12.dp))
                         } else {
                             habits.forEach { habit ->
+                                var schedCount = 0
+                                var doneCount = 0
+                                val states = weekDates.map { date ->
+                                    val wk = date.dayOfWeek.value % 7
+                                    if (!habit.isScheduledOn(wk)) {
+                                        ReportCellState.NOT_SCHEDULED
+                                    } else {
+                                        schedCount++
+                                        if ((habit.id to date.toString()) in completedKeys) {
+                                            doneCount++
+                                            ReportCellState.COMPLETED
+                                        } else {
+                                            ReportCellState.MISSED
+                                        }
+                                    }
+                                }
+                                val rate = if (schedCount > 0) doneCount.toDouble() / schedCount else 0.0
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -197,25 +242,49 @@ fun ReportScreen(habitDao: HabitDao) {
                                         Text(habit.title, fontSize = 13.sp, color = PrimaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
 
-                                    (0..6).forEach { _ ->
+                                    states.forEach { state ->
                                         Box(modifier = Modifier.width(26.dp), contentAlignment = Alignment.Center) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(16.dp)
-                                                    .clip(RoundedCornerShape(4.dp))
-                                                    .background(CobaltBlue)
-                                            )
+                                            when (state) {
+                                                ReportCellState.COMPLETED -> {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(16.dp)
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                            .background(CobaltBlue),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(Icons.Default.Check, contentDescription = null, tint = CobaltLabel, modifier = Modifier.size(10.dp))
+                                                    }
+                                                }
+                                                ReportCellState.MISSED -> {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(16.dp)
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                            .background(PageGround)
+                                                            .border(1.dp, Hairline, RoundedCornerShape(4.dp))
+                                                    )
+                                                }
+                                                ReportCellState.NOT_SCHEDULED -> {
+                                                    Text("—", fontSize = 12.sp, color = MutedText.copy(alpha = 0.6f))
+                                                }
+                                            }
                                         }
                                     }
 
                                     Box(modifier = Modifier.width(38.dp), contentAlignment = Alignment.CenterEnd) {
-                                        Text("100%", fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = CobaltBlue)
+                                        Text(
+                                            text = "${(rate * 100).roundToInt()}%",
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (rate >= 0.999 && schedCount > 0) CobaltBlue else SecondaryText
+                                        )
                                     }
                                 }
                             }
                         }
 
-                        // Best Day Highlight Row
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(
                             modifier = Modifier
@@ -237,51 +306,66 @@ fun ReportScreen(habitDao: HabitDao) {
                                     Text("★", fontSize = 10.sp, color = CobaltBlue)
                                 }
                                 Spacer(modifier = Modifier.size(6.dp))
-                                Text("Best Day: Wednesday", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = PrimaryText)
+                                Text("Best Day: $bestDayName", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = PrimaryText)
                             }
-                            Text("100% completed", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = CobaltBlue)
+                            Text("$bestDayPercent% completed", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = CobaltBlue)
                         }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // 4-column KPI Footer
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ReportKpiBox(modifier = Modifier.weight(1f), title = "Met (%)", value = "90%")
-                        ReportKpiBox(modifier = Modifier.weight(1f), title = "Best Day", value = "We")
-                        ReportKpiBox(modifier = Modifier.weight(1f), title = "Total Done", value = "24")
-                        ReportKpiBox(modifier = Modifier.weight(1f), title = "Best Streak", value = "12d")
+                        ReportKpiBox(modifier = Modifier.weight(1f), title = "Met (%)", value = "$metPercent%")
+                        ReportKpiBox(modifier = Modifier.weight(1f), title = "Best Day", value = bestDayName.take(2))
+                        ReportKpiBox(modifier = Modifier.weight(1f), title = "Total Done", value = "$totalDone")
+                        ReportKpiBox(modifier = Modifier.weight(1f), title = "Best Streak", value = "${bestStreak}d")
                     }
                 }
 
                 ReportTab.MONTHLY -> {
-                    // Month selector < 2026 Nov >
+                    val monthTitleFmt = remember { DateTimeFormatter.ofPattern("yyyy MMM") }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = {}) {
+                        IconButton(onClick = { selectedMonth = selectedMonth.minusMonths(1) }) {
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Prev", tint = PrimaryText)
                         }
-                        Text("< 2026 Nov >", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = PrimaryText)
-                        IconButton(onClick = {}) {
+                        Text("< ${selectedMonth.format(monthTitleFmt)} >", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = PrimaryText)
+                        IconButton(onClick = { selectedMonth = selectedMonth.plusMonths(1) }) {
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next", tint = PrimaryText)
                         }
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // 2-column Grid of Mini Monthly Cards
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        habits.take(2).forEach { habit ->
-                            MiniMonthlyCard(modifier = Modifier.weight(1f), title = habit.title)
+                    if (habits.isEmpty()) {
+                        Text("No active habits", fontSize = 13.sp, color = MutedText)
+                    } else {
+                        habits.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                pair.forEach { habit ->
+                                    MiniMonthlyCard(
+                                        modifier = Modifier.weight(1f),
+                                        habit = habit,
+                                        month = selectedMonth,
+                                        completedKeys = completedKeys
+                                    )
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
                         }
                     }
                 }
 
                 ReportTab.YEARLY -> {
-                    // Year selector < 2026 >
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -298,10 +382,17 @@ fun ReportScreen(habitDao: HabitDao) {
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Stacked list of habit heatmap cards
-                    habits.forEach { habit ->
-                        YearlyHeatmapCard(habit = habit)
-                        Spacer(modifier = Modifier.height(12.dp))
+                    if (habits.isEmpty()) {
+                        Text("No active habits", fontSize = 13.sp, color = MutedText)
+                    } else {
+                        habits.forEach { habit ->
+                            YearlyHeatmapCard(
+                                habit = habit,
+                                year = selectedYear,
+                                completedKeys = completedKeys
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
                     }
                 }
             }
@@ -327,35 +418,71 @@ private fun ReportKpiBox(modifier: Modifier = Modifier, title: String, value: St
 }
 
 @Composable
-private fun MiniMonthlyCard(modifier: Modifier = Modifier, title: String) {
+private fun MiniMonthlyCard(
+    modifier: Modifier = Modifier,
+    habit: Habit,
+    month: YearMonth,
+    completedKeys: Set<Pair<String, String>>
+) {
+    val daysInMonth = month.lengthOfMonth()
+    var scheduledCount = 0
+    var completedCount = 0
+    val cells = (1..daysInMonth).map { day ->
+        val date = month.atDay(day)
+        val wk = date.dayOfWeek.value % 7
+        val isSched = habit.isScheduledOn(wk)
+        val isDone = (habit.id to date.toString()) in completedKeys
+        if (isSched) {
+            scheduledCount++
+            if (isDone) completedCount++
+        }
+        Triple(isDone, isSched, day)
+    }
+    val rate = if (scheduledCount > 0) completedCount.toDouble() / scheduledCount else 0.0
+    val isPerfect = scheduledCount > 0 && rate >= 0.999
+
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
             .background(CardSurface)
             .padding(12.dp)
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText, maxLines = 1)
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(CobaltBlue)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-                Text("PERFECT", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = CobaltLabel)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(habit.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (isPerfect) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(CobaltBlue)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text("PERFECT", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = CobaltLabel)
+                }
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
-        // 7-column day grid
         Column {
-            for (r in 0 until 4) {
-                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    for (c in 0 until 7) {
+            cells.chunked(7).forEach { weekRow ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    weekRow.forEach { (isDone, isSched, _) ->
                         Box(
                             modifier = Modifier
                                 .size(12.dp)
                                 .clip(RoundedCornerShape(2.dp))
-                                .background(CobaltBlue)
+                                .background(
+                                    when {
+                                        isDone -> CobaltBlue
+                                        isSched -> PageGround
+                                        else -> Color.Transparent
+                                    }
+                                )
                         )
                     }
                 }
@@ -363,14 +490,37 @@ private fun MiniMonthlyCard(modifier: Modifier = Modifier, title: String) {
         }
         Spacer(modifier = Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("83%", fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = CobaltBlue)
-            Text("25d done", fontSize = 11.sp, color = SecondaryText)
+            Text("${(rate * 100).roundToInt()}%", fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = CobaltBlue)
+            Text("${completedCount}d done", fontSize = 11.sp, color = SecondaryText)
         }
     }
 }
 
 @Composable
-private fun YearlyHeatmapCard(habit: Habit) {
+private fun YearlyHeatmapCard(
+    habit: Habit,
+    year: Int,
+    completedKeys: Set<Pair<String, String>>
+) {
+    val gridStart = remember(year) {
+        LocalDate.of(year, 1, 1).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    }
+
+    var totalScheduled = 0
+    var totalDone = 0
+    val grid = (0 until 364).map { offset ->
+        val date = gridStart.plusDays(offset.toLong())
+        val wk = date.dayOfWeek.value % 7
+        val isSched = habit.isScheduledOn(wk)
+        val isDone = (habit.id to date.toString()) in completedKeys
+        if (isSched) {
+            totalScheduled++
+            if (isDone) totalDone++
+        }
+        isSched && isDone
+    }
+    val rate = if (totalScheduled > 0) totalDone.toDouble() / totalScheduled else 0.0
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -388,10 +538,15 @@ private fun YearlyHeatmapCard(habit: Habit) {
                 Spacer(modifier = Modifier.size(6.dp))
                 Text(habit.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText)
             }
-            Text("93.7% · 342D", fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = CobaltBlue)
+            Text(
+                text = "${String.format("%.1f", rate * 100)}% · ${totalDone}D",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                color = CobaltBlue
+            )
         }
         Spacer(modifier = Modifier.height(10.dp))
-        // GitHub-style 52-week contribution heatmap
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -401,11 +556,12 @@ private fun YearlyHeatmapCard(habit: Habit) {
             for (w in 0 until 52) {
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     for (d in 0 until 7) {
+                        val filled = grid[w * 7 + d]
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(RoundedCornerShape(1.5.dp))
-                                .background(CobaltBlue)
+                                .background(if (filled) CobaltBlue else PageGround)
                         )
                     }
                 }

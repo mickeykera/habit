@@ -49,16 +49,25 @@ cd android
 
 ---
 
-## Friends Sync (Optional)
+## Built-in Cloud Database (Supabase)
 
-The friends feature uses a free Supabase project for privacy-first competition. **Habit names are never uploaded** — only anonymized daily counts (completed, scheduled, rate, streak).
+HabitTracker uses a built-in Supabase database that automatically collects and syncs user profiles, habits, completion logs, daily moods, preferences, and friend leaderboard stats — with zero server configuration required by end users.
 
-### Setup
+### Setup (For Maintainers)
 1. Create a free project at [supabase.com](https://supabase.com)
-2. Open the SQL Editor and run [`supabase/schema.sql`](supabase/schema.sql)
-3. Enable **Anonymous Sign-ins**: Dashboard → Authentication → Providers → Anonymous
-4. Copy your **Project URL** and **anon/public key** from Settings → API
-5. Paste both into the app's **Settings** tab → Connect to Supabase
+2. Open the **SQL Editor** in your Supabase Dashboard, paste the contents of [`supabase/schema.sql`](supabase/schema.sql), and click **Run** (this creates `profiles`, `friend_connections`, `daily_stats`, `habits`, `habit_logs`, `daily_moods`, and `user_preferences` with Row Level Security enabled)
+3. Enable **Anonymous Sign-ins** so users sync automatically before creating an account: **Authentication → Providers → Anonymous Sign-ins → Enable**
+4. (Optional) Enable **Email** (and disable "Confirm email" if you want instant sign-up without email verification) under **Authentication → Providers → Email**
+5. Copy your **Project URL** and **anon/public key** from **Project Settings → API**
+6. Either:
+   - Add `SUPABASE_URL` and `SUPABASE_ANON_KEY` in **GitHub Repository → Settings → Secrets and variables → Actions** (the CI workflow injects them automatically into both `.ipa` and `.apk` builds), **OR**
+   - Paste them directly into [`Sources/Config/AppConfig.swift`](Sources/Config/AppConfig.swift) and [`android/app/src/main/java/com/habittracker/app/config/AppConfig.kt`](android/app/src/main/java/com/habittracker/app/config/AppConfig.kt)
+
+## On-Device JSON Persistence
+
+Every habit, completion log, mood check-in, and preference is also automatically saved locally on the phone as `habit_tracker_data.json`:
+- **iOS**: `Documents/habit_tracker_data.json` (accessible in the iPhone **Files** app under **On My iPhone → HabitTracker**)
+- **Android**: `files/habit_tracker_data.json` (plus an accessible copy in `Android/data/com.legacy.HabitTracker/files/habit_tracker_data.json`), with manual **Export Data as JSON** and **Import JSON Backup** in **Settings → Data & Backup**
 
 ---
 
