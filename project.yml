@@ -17,6 +17,9 @@ packages:
   firebase-ios-sdk:
     url: https://github.com/firebase/firebase-ios-sdk.git
     from: "11.9.0"
+  google-mobile-ads:
+    url: https://github.com/googleads/swift-package-manager-google-mobile-ads.git
+    from: "12.0.0"
 
 targets:
   HabitTracker:
@@ -39,6 +42,9 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-ObjC"
     dependencies:
       - package: supabase-swift
         product: Supabase
@@ -48,6 +54,8 @@ targets:
         product: FirebaseCrashlytics
       - package: firebase-ios-sdk
         product: FirebasePerformance
+      - package: google-mobile-ads
+        product: GoogleMobileAds
     postBuildScripts:
       - name: "[Crashlytics] Upload dSYM"
         script: |

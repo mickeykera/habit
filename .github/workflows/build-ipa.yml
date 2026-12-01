@@ -34,21 +34,33 @@ jobs:
           mkdir -p Resources/Fonts
           xcodegen generate
 
-      - name: Inject Supabase Config (if secrets provided)
+      - name: Inject Supabase & AdMob Config (if secrets provided)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          ADMOB_IOS_APP_ID: ${{ secrets.ADMOB_IOS_APP_ID }}
+          ADMOB_IOS_BANNER_ID: ${{ secrets.ADMOB_IOS_BANNER_ID }}
+          ADMOB_IOS_INTERSTITIAL_ID: ${{ secrets.ADMOB_IOS_INTERSTITIAL_ID }}
+          ADMOB_IOS_REWARDED_ID: ${{ secrets.ADMOB_IOS_REWARDED_ID }}
         run: |
-          if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_ANON_KEY" ]; then
-            python3 - <<'EOF'
+          python3 - <<'EOF'
           import os, pathlib
           p = pathlib.Path("Sources/Config/AppConfig.swift")
           text = p.read_text()
-          text = text.replace('defaultSupabaseURL: String = ""', f'defaultSupabaseURL: String = "{os.environ["SUPABASE_URL"]}"')
-          text = text.replace('defaultSupabaseAnonKey: String = ""', f'defaultSupabaseAnonKey: String = "{os.environ["SUPABASE_ANON_KEY"]}"')
+          if os.environ.get("SUPABASE_URL") and os.environ.get("SUPABASE_ANON_KEY"):
+              text = text.replace('defaultSupabaseURL: String = ""', f'defaultSupabaseURL: String = "{os.environ["SUPABASE_URL"]}"')
+              text = text.replace('defaultSupabaseAnonKey: String = ""', f'defaultSupabaseAnonKey: String = "{os.environ["SUPABASE_ANON_KEY"]}"')
+          if os.environ.get("ADMOB_IOS_BANNER_ID"):
+              text = text.replace('ca-app-pub-3940256099942544/2934735716', os.environ["ADMOB_IOS_BANNER_ID"])
+          if os.environ.get("ADMOB_IOS_INTERSTITIAL_ID"):
+              text = text.replace('ca-app-pub-3940256099942544/4411468910', os.environ["ADMOB_IOS_INTERSTITIAL_ID"])
+          if os.environ.get("ADMOB_IOS_REWARDED_ID"):
+              text = text.replace('ca-app-pub-3940256099942544/1712485313', os.environ["ADMOB_IOS_REWARDED_ID"])
           p.write_text(text)
+          if os.environ.get("ADMOB_IOS_APP_ID"):
+              plist = pathlib.Path("Sources/Info.plist")
+              plist.write_text(plist.read_text().replace('ca-app-pub-3940256099942544~1458002511', os.environ["ADMOB_IOS_APP_ID"]))
           EOF
-          fi
 
       - name: Resolve packages
         run: |
@@ -113,22 +125,34 @@ jobs:
       - name: Make Gradle Wrapper Executable
         run: chmod +x android/gradlew
 
-      - name: Inject Supabase & Firebase Config (if secrets provided)
+      - name: Inject Supabase, AdMob & Firebase Config (if secrets provided)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          ADMOB_ANDROID_APP_ID: ${{ secrets.ADMOB_ANDROID_APP_ID }}
+          ADMOB_ANDROID_BANNER_ID: ${{ secrets.ADMOB_ANDROID_BANNER_ID }}
+          ADMOB_ANDROID_INTERSTITIAL_ID: ${{ secrets.ADMOB_ANDROID_INTERSTITIAL_ID }}
+          ADMOB_ANDROID_REWARDED_ID: ${{ secrets.ADMOB_ANDROID_REWARDED_ID }}
         run: |
-          if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_ANON_KEY" ]; then
-            python3 - <<'EOF'
+          python3 - <<'EOF'
           import os, pathlib
           p = pathlib.Path("android/app/src/main/java/com/habittracker/app/config/AppConfig.kt")
           text = p.read_text()
-          text = text.replace('DEFAULT_SUPABASE_URL: String = ""', f'DEFAULT_SUPABASE_URL: String = "{os.environ["SUPABASE_URL"]}"')
-          text = text.replace('DEFAULT_SUPABASE_ANON_KEY: String = ""', f'DEFAULT_SUPABASE_ANON_KEY: String = "{os.environ["SUPABASE_ANON_KEY"]}"')
+          if os.environ.get("SUPABASE_URL") and os.environ.get("SUPABASE_ANON_KEY"):
+              text = text.replace('DEFAULT_SUPABASE_URL: String = ""', f'DEFAULT_SUPABASE_URL: String = "{os.environ["SUPABASE_URL"]}"')
+              text = text.replace('DEFAULT_SUPABASE_ANON_KEY: String = ""', f'DEFAULT_SUPABASE_ANON_KEY: String = "{os.environ["SUPABASE_ANON_KEY"]}"')
+          if os.environ.get("ADMOB_ANDROID_BANNER_ID"):
+              text = text.replace('ca-app-pub-3940256099942544/6300978111', os.environ["ADMOB_ANDROID_BANNER_ID"])
+          if os.environ.get("ADMOB_ANDROID_INTERSTITIAL_ID"):
+              text = text.replace('ca-app-pub-3940256099942544/1033173712', os.environ["ADMOB_ANDROID_INTERSTITIAL_ID"])
+          if os.environ.get("ADMOB_ANDROID_REWARDED_ID"):
+              text = text.replace('ca-app-pub-3940256099942544/5224354917', os.environ["ADMOB_ANDROID_REWARDED_ID"])
           p.write_text(text)
+          if os.environ.get("ADMOB_ANDROID_APP_ID"):
+              manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+              manifest.write_text(manifest.read_text().replace('ca-app-pub-3940256099942544~3347511713', os.environ["ADMOB_ANDROID_APP_ID"]))
           EOF
-          fi
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
           fi

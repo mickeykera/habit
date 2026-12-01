@@ -151,6 +151,7 @@ final class SupabaseSyncService {
     var isSyncing: Bool = false
     var isAuthenticated: Bool = false
     var hasCloudSession: Bool = false
+    var isProRemote: Bool = false
     var currentUserEmail: String?
     var lastSyncDate: Date?
     var displayName: String = "Habit Tracker"
@@ -187,6 +188,7 @@ final class SupabaseSyncService {
             self.currentUserEmail = savedEmail
         }
         self.isAuthenticated = savedAuth
+        self.isProRemote = UserDefaults.standard.bool(forKey: "is_pro_remote")
 
         if let url = URL(string: supabaseURL), !supabaseURL.isEmpty, !supabaseAnonKey.isEmpty {
             self.client = SupabaseClient(supabaseURL: url, supabaseKey: supabaseAnonKey)
@@ -336,6 +338,32 @@ final class SupabaseSyncService {
         )
 
         try await Self.upsertRow(client: client, table: "profiles", payload: payload, onConflict: "id")
+    }
+
+    /// Update the user's Pro subscription status in Supabase `profiles`.
+    func syncProStatus(isPro: Bool) async {
+        isProRemote = isPro
+        UserDefaults.standard.set(isPro, forKey: "is_pro_remote")
+        guard let client, let userID = await currentUserID() else { return }
+        struct ProPatch: Encodable, Sendable {
+            let is_pro: Bool
+        }
+        try? await Self.updateProfilePro(client: client, userID: userID.uuidString, payload: ProPatch(is_pro: isPro))
+    }
+
+    /// Fetch the user's Pro subscription status from Supabase `profiles`.
+    func fetchProStatus() async -> Bool {
+        guard let client, let userID = await currentUserID() else { return isProRemote }
+        struct ProRow: Decodable, Sendable {
+            let is_pro: Bool?
+        }
+        if let rows: [ProRow] = try? await Self.selectRowsById(client: client, table: "profiles", id: userID.uuidString),
+           let pro = rows.first?.is_pro {
+            isProRemote = pro
+            UserDefaults.standard.set(pro, forKey: "is_pro_remote")
+            return pro
+        }
+        return isProRemote
     }
 
     // MARK: - Automatic Cloud Database Sync (Habits & Logs)
@@ -626,6 +654,31 @@ final class SupabaseSyncService {
         _ = try await client.from(table)
             .upsert(payload, onConflict: onConflict)
             .execute()
+    }
+
+    private nonisolated static func updateProfilePro<T: Encodable & Sendable>(
+        client: SupabaseClient,
+        userID: String,
+        payload: T
+    ) async throws {
+        _ = try await client.from("profiles")
+            .update(payload)
+            .eq("id", value: userID)
+            .execute()
+    }
+
+    private nonisolated static func selectRowsById<Row: Decodable & Sendable>(
+        client: SupabaseClient,
+        table: String,
+        id: String
+    ) async throws -> [Row] {
+        let rows: [Row] = try await client.from(table)
+            .select()
+            .eq("id", value: id)
+            .limit(1)
+            .execute()
+            .value
+        return rows
     }
 
     private nonisolated static func deleteHabitRow(

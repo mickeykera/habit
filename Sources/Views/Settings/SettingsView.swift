@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Environment(SupabaseSyncService.self) private var syncService
+    @Environment(SubscriptionManager.self) private var subscriptionManager
+    @Environment(AdManager.self) private var adManager
     @Environment(\.modelContext) private var modelContext
 
     @AppStorage("weekStartDay") private var weekStartDay: String = "Monday"
@@ -23,6 +25,7 @@ struct SettingsView: View {
     @State private var showPreferencesSheet = false
     @State private var showDataBackupSheet = false
     @State private var showAuthSheet = false
+    @State private var showPaywallSheet = false
     @State private var editingHabit: Habit?
 
     @Query private var habits: [Habit]
@@ -96,6 +99,9 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showDataBackupSheet) {
             dataBackupSheet
+        }
+        .sheet(isPresented: $showPaywallSheet) {
+            SubscriptionPaywallSheet()
         }
         .alert("Reset All Data", isPresented: $showResetConfirmation) {
             Button("Cancel", role: .cancel) {}
@@ -234,6 +240,16 @@ struct SettingsView: View {
     // MARK: - Grouped Settings Card (Flat #F7F6F6, 8pt radius, clean row spacing)
     private var groupedSettingsCard: some View {
         VStack(spacing: 12) {
+            settingRow(
+                title: "HabitTracker Pro",
+                subtitle: subscriptionManager.isSubscribed
+                    ? "Active · Ad-Free"
+                    : (adManager.adFreeHabitCredits > 0 ? "Remove Ads · \(adManager.adFreeHabitCredits) passes" : "Remove Ads"),
+                icon: "crown.fill"
+            ) {
+                showPaywallSheet = true
+            }
+
             settingRow(title: "Habit Manager", subtitle: "\(habits.count) habits", icon: "slider.horizontal.3") {
                 showHabitManager = true
             }
@@ -654,4 +670,6 @@ struct SettingsView: View {
     SettingsView()
         .modelContainer(for: [Habit.self, HabitLog.self], inMemory: true)
         .environment(SupabaseSyncService())
+        .environment(AdManager())
+        .environment(SubscriptionManager())
 }
