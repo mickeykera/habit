@@ -16,7 +16,7 @@ final class SubscriptionManager {
     private var updatesTask: Task<Void, Never>?
 
     init() {
-        self.isSubscribed = UserDefaults.standard.bool(forKey: subscribedKey)
+        self.isSubscribed = UserDefaults.standard.bool(forKey: Self.subscribedKey)
         startTransactionListener()
     }
 

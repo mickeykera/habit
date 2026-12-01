@@ -1,5 +1,5 @@
 import Foundation
-import GoogleMobileAds
+@preconcurrency import GoogleMobileAds
 import Observation
 import UIKit
 
