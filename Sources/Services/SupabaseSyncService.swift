@@ -335,9 +335,7 @@ final class SupabaseSyncService {
             friend_code: friendCode
         )
 
-        try await client.from("profiles")
-            .upsert(payload, onConflict: "id")
-            .execute()
+        try await Self.upsertRow(client: client, table: "profiles", payload: payload, onConflict: "id")
     }
 
     // MARK: - Automatic Cloud Database Sync (Habits & Logs)
@@ -364,9 +362,7 @@ final class SupabaseSyncService {
             updated_at: Self.iso8601TimestampString(for: .now)
         )
 
-        try? await client.from("habits")
-            .upsert(payload, onConflict: "id")
-            .execute()
+        try? await Self.upsertRow(client: client, table: "habits", payload: payload, onConflict: "id")
         lastSyncDate = .now
     }
 
@@ -387,20 +383,14 @@ final class SupabaseSyncService {
             updated_at: Self.iso8601TimestampString(for: .now)
         )
 
-        try? await client.from("user_preferences")
-            .upsert(payload, onConflict: "user_id")
-            .execute()
+        try? await Self.upsertRow(client: client, table: "user_preferences", payload: payload, onConflict: "user_id")
         lastSyncDate = .now
     }
 
     /// Delete a habit from Supabase (cascades logs).
     func deleteHabit(id: UUID) async {
         guard let client, let userID = await currentUserID() else { return }
-        try? await client.from("habits")
-            .delete()
-            .eq("id", value: id.uuidString)
-            .eq("user_id", value: userID.uuidString)
-            .execute()
+        try? await Self.deleteHabitRow(client: client, id: id.uuidString, userID: userID.uuidString)
         lastSyncDate = .now
     }
 
@@ -419,9 +409,7 @@ final class SupabaseSyncService {
             updated_at: Self.iso8601TimestampString(for: .now)
         )
 
-        try? await client.from("habit_logs")
-            .upsert(payload, onConflict: "habit_id,date")
-            .execute()
+        try? await Self.upsertRow(client: client, table: "habit_logs", payload: payload, onConflict: "habit_id,date")
         lastSyncDate = .now
     }
 
@@ -429,11 +417,9 @@ final class SupabaseSyncService {
     func resetCloudData() async {
         guard let client, let userID = await currentUserID() else { return }
         let uid = userID.uuidString
-        try? await client.from("habit_logs").delete().eq("user_id", value: uid).execute()
-        try? await client.from("habits").delete().eq("user_id", value: uid).execute()
-        try? await client.from("daily_stats").delete().eq("user_id", value: uid).execute()
-        try? await client.from("daily_moods").delete().eq("user_id", value: uid).execute()
-        try? await client.from("user_preferences").delete().eq("user_id", value: uid).execute()
+        for table in ["habit_logs", "habits", "daily_stats", "daily_moods", "user_preferences"] {
+            try? await Self.deleteRowsForUser(client: client, table: table, userID: uid)
+        }
         lastSyncDate = .now
     }
 
@@ -446,17 +432,8 @@ final class SupabaseSyncService {
         defer { isSyncing = false }
 
         let uid = userID.uuidString
-        let remoteHabits: [HabitRowPayload] = (try? await client.from("habits")
-            .select()
-            .eq("user_id", value: uid)
-            .execute()
-            .value) ?? []
-
-        let remoteLogs: [HabitLogRowPayload] = (try? await client.from("habit_logs")
-            .select()
-            .eq("user_id", value: uid)
-            .execute()
-            .value) ?? []
+        let remoteHabits: [HabitRowPayload] = (try? await Self.selectUserRows(client: client, table: "habits", userID: uid)) ?? []
+        let remoteLogs: [HabitLogRowPayload] = (try? await Self.selectUserRows(client: client, table: "habit_logs", userID: uid)) ?? []
 
         let localHabits = (try? modelContext.fetch(FetchDescriptor<Habit>())) ?? []
         var localHabitById = Dictionary(uniqueKeysWithValues: localHabits.map { ($0.id, $0) })
@@ -579,9 +556,7 @@ final class SupabaseSyncService {
             updated_at: Self.iso8601TimestampString(for: .now)
         )
 
-        try await client.from("daily_stats")
-            .upsert(payload, onConflict: "user_id,date")
-            .execute()
+        try await Self.upsertRow(client: client, table: "daily_stats", payload: payload, onConflict: "user_id,date")
 
         lastSyncDate = .now
     }
@@ -601,6 +576,117 @@ final class SupabaseSyncService {
         let (startDate, endDate) = Self.dateRange(for: timeframe)
         let uid = userID.uuidString
 
+        let result = try await Self.fetchFriendsRemote(
+            client: client,
+            userID: uid,
+            startDate: startDate,
+            endDate: endDate
+        )
+
+        friends = result
+        return result
+    }
+
+    // MARK: - Add Friend
+
+    /// Add a friend connection by their 6-character friend code.
+    func addFriend(code: String) async throws {
+        guard let client else { return }
+        try await ensureUser()
+
+        guard let userID = await currentUserID() else { return }
+
+        let normalized = code.uppercased().trimmingCharacters(in: .whitespaces)
+        guard let friendID = try await Self.lookupFriendID(client: client, code: normalized) else {
+            throw SyncError.friendNotFound
+        }
+
+        guard friendID != userID else {
+            throw SyncError.cannotAddSelf
+        }
+
+        let (a, b) = userID.uuidString < friendID.uuidString ? (userID, friendID) : (friendID, userID)
+
+        let payload = FriendConnectionRowPayload(
+            user_id_a: a.uuidString,
+            user_id_b: b.uuidString
+        )
+
+        try await Self.upsertRow(client: client, table: "friend_connections", payload: payload, onConflict: "user_id_a,user_id_b")
+    }
+
+    // MARK: - Nonisolated Postgrest Helpers (Swift 6 Sendable Safety)
+
+    private nonisolated static func upsertRow<T: Encodable & Sendable>(
+        client: SupabaseClient,
+        table: String,
+        payload: T,
+        onConflict: String
+    ) async throws {
+        _ = try await client.from(table)
+            .upsert(payload, onConflict: onConflict)
+            .execute()
+    }
+
+    private nonisolated static func deleteHabitRow(
+        client: SupabaseClient,
+        id: String,
+        userID: String
+    ) async throws {
+        _ = try await client.from("habits")
+            .delete()
+            .eq("id", value: id)
+            .eq("user_id", value: userID)
+            .execute()
+    }
+
+    private nonisolated static func deleteRowsForUser(
+        client: SupabaseClient,
+        table: String,
+        userID: String
+    ) async throws {
+        _ = try await client.from(table)
+            .delete()
+            .eq("user_id", value: userID)
+            .execute()
+    }
+
+    private nonisolated static func selectUserRows<Row: Decodable & Sendable>(
+        client: SupabaseClient,
+        table: String,
+        userID: String
+    ) async throws -> [Row] {
+        let rows: [Row] = try await client.from(table)
+            .select()
+            .eq("user_id", value: userID)
+            .execute()
+            .value
+        return rows
+    }
+
+    private nonisolated static func lookupFriendID(
+        client: SupabaseClient,
+        code: String
+    ) async throws -> UUID? {
+        struct ProfileLookup: Decodable, Sendable {
+            let id: UUID
+        }
+
+        let profiles: [ProfileLookup] = try await client.from("profiles")
+            .select("id")
+            .eq("friend_code", value: code)
+            .limit(1)
+            .execute()
+            .value
+        return profiles.first?.id
+    }
+
+    private nonisolated static func fetchFriendsRemote(
+        client: SupabaseClient,
+        userID: String,
+        startDate: String,
+        endDate: String
+    ) async throws -> [FriendStats] {
         struct ConnectionRow: Decodable, Sendable {
             let user_id_a: UUID
             let user_id_b: UUID
@@ -608,13 +694,13 @@ final class SupabaseSyncService {
 
         let connectionsA: [ConnectionRow] = try await client.from("friend_connections")
             .select("user_id_a, user_id_b")
-            .eq("user_id_a", value: uid)
+            .eq("user_id_a", value: userID)
             .execute()
             .value
 
         let connectionsB: [ConnectionRow] = try await client.from("friend_connections")
             .select("user_id_a, user_id_b")
-            .eq("user_id_b", value: uid)
+            .eq("user_id_b", value: userID)
             .execute()
             .value
 
@@ -623,7 +709,6 @@ final class SupabaseSyncService {
         for c in connectionsB { if !friendIDs.contains(c.user_id_a) { friendIDs.append(c.user_id_a) } }
 
         guard !friendIDs.isEmpty else {
-            friends = []
             return []
         }
 
@@ -667,7 +752,7 @@ final class SupabaseSyncService {
             aggregated[s.user_id] = agg
         }
 
-        let result: [FriendStats] = friendIDs.compactMap { fid in
+        return friendIDs.compactMap { fid in
             let name = profileMap[fid] ?? "Friend"
             let agg = aggregated[fid] ?? (0, 0, 0)
             let rate = agg.totalScheduled > 0
@@ -676,56 +761,12 @@ final class SupabaseSyncService {
             return FriendStats(
                 id: fid,
                 displayName: name,
-                avatarInitials: Self.initials(from: name),
+                avatarInitials: initials(from: name),
                 completionRate: rate,
                 totalCompletions: agg.totalCompleted,
                 currentStreak: agg.maxStreak
             )
         }.sorted { $0.completionRate > $1.completionRate }
-
-        friends = result
-        return result
-    }
-
-    // MARK: - Add Friend
-
-    /// Add a friend connection by their 6-character friend code.
-    func addFriend(code: String) async throws {
-        guard let client else { return }
-        try await ensureUser()
-
-        guard let userID = await currentUserID() else { return }
-
-        struct ProfileLookup: Decodable, Sendable {
-            let id: UUID
-        }
-
-        let profiles: [ProfileLookup] = try await client.from("profiles")
-            .select("id")
-            .eq("friend_code", value: code.uppercased().trimmingCharacters(in: .whitespaces))
-            .limit(1)
-            .execute()
-            .value
-
-        guard let friendProfile = profiles.first else {
-            throw SyncError.friendNotFound
-        }
-
-        let friendID = friendProfile.id
-        guard friendID != userID else {
-            throw SyncError.cannotAddSelf
-        }
-
-        let (a, b) = userID.uuidString < friendID.uuidString ? (userID, friendID) : (friendID, userID)
-
-        let payload = FriendConnectionRowPayload(
-            user_id_a: a.uuidString,
-            user_id_b: b.uuidString
-        )
-
-        try await client.from("friend_connections")
-            .upsert(payload, onConflict: "user_id_a,user_id_b")
-            .execute()
     }
 
     // MARK: - Errors
@@ -760,7 +801,7 @@ final class SupabaseSyncService {
         return parsed.count == 7 ? [] : parsed
     }
 
-    private static func initials(from name: String) -> String {
+    private nonisolated static func initials(from name: String) -> String {
         let parts = name.split(separator: " ")
         if parts.count >= 2 {
             return String(parts[0].prefix(1) + parts[1].prefix(1)).uppercased()
