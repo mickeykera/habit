@@ -78,8 +78,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Initialize Firebase SDK & notification channel
-        FirebaseApp.initializeApp(this)
+        // Initialize Firebase SDK if google-services.json is present, and set up notification channel
+        try {
+            FirebaseApp.initializeApp(this)
+        } catch (_: Exception) {
+        }
         ReminderScheduler.createNotificationChannel(this)
 
         val database = AppDatabase.getInstance(this)

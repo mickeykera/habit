@@ -1,0 +1,13 @@
+# Firebase & Google API configs (keep out of source control)
+android/app/google-services.json
+**/GoogleService-Info.plist
+
+# Build artifacts
+build/
+*.ipa
+*.apk
+*.xcodeproj/
+DerivedData/
+android/.gradle/
+android/app/build/
+.DS_Store
