@@ -16,18 +16,12 @@ struct SettingsView: View {
 
     @State private var displayName: String = ""
     @State private var isEditingName: Bool = false
-    @State private var supabaseURL: String = ""
-    @State private var supabaseAnonKey: String = ""
     @State private var showResetConfirmation = false
     @State private var showImporter = false
-    @State private var isSyncing = false
-    @State private var syncStatusMessage: String?
-    @State private var showSyncStatusAlert = false
 
     // Sheets
     @State private var showHabitManager = false
     @State private var showPreferencesSheet = false
-    @State private var showSupabaseSheet = false
     @State private var showDataBackupSheet = false
     @State private var showAuthSheet = false
 
@@ -90,8 +84,6 @@ struct SettingsView: View {
         .background(Color.pageGround.ignoresSafeArea())
         .onAppear {
             displayName = syncService.displayName
-            supabaseURL = syncService.supabaseURL
-            supabaseAnonKey = syncService.supabaseAnonKey
         }
         .sheet(isPresented: $showAuthSheet) {
             AuthView()
@@ -101,9 +93,6 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showPreferencesSheet) {
             preferencesSheet
-        }
-        .sheet(isPresented: $showSupabaseSheet) {
-            supabaseSheet
         }
         .sheet(isPresented: $showDataBackupSheet) {
             dataBackupSheet
@@ -115,11 +104,6 @@ struct SettingsView: View {
             }
         } message: {
             Text("This will permanently delete all habits and logs. This action cannot be undone.")
-        }
-        .alert("Sync Status", isPresented: $showSyncStatusAlert) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(syncStatusMessage ?? "")
         }
         .fileImporter(
             isPresented: $showImporter,
@@ -153,7 +137,12 @@ struct SettingsView: View {
 
                         Button("Done") {
                             syncService.displayName = displayName
+                            UserDefaults.standard.set(displayName, forKey: "displayName")
                             isEditingName = false
+                            LocalJSONStore.save(modelContext: modelContext)
+                            if syncService.isConfigured {
+                                Task { try? await syncService.ensureUser() }
+                            }
                         }
                         .font(.hostGrotesk(.medium, size: 13))
                         .foregroundStyle(Color.cobaltBlue)
@@ -266,10 +255,6 @@ struct SettingsView: View {
                 showPreferencesSheet = true
             }
 
-            settingRow(title: "Friends Sync (Supabase)", subtitle: syncService.isConfigured ? "Connected" : "Offline", icon: "arrow.triangle.2.circlepath") {
-                showSupabaseSheet = true
-            }
-
             settingRow(title: "Data & Backup", subtitle: "JSON / CSV / Reset", icon: "externaldrive") {
                 showDataBackupSheet = true
             }
@@ -340,7 +325,7 @@ struct SettingsView: View {
                     .foregroundStyle(Color.secondaryText)
             }
 
-            Text("100% On-Device & Private. Built with SwiftUI, SwiftData, and zero-cost cloud sync. Habit names, notes, and personal metadata never leave your local device.")
+            Text("Built with SwiftUI, SwiftData, and automatic Supabase cloud sync. Only anonymized aggregate completion counts are shared with friends.")
                 .font(.hostGrotesk(.regular, size: 12))
                 .foregroundStyle(Color.mutedText)
                 .lineSpacing(2)
@@ -377,6 +362,9 @@ struct SettingsView: View {
 
                             Button {
                                 withAnimation { habit.isArchived = true }
+                                try? modelContext.save()
+                                LocalJSONStore.save(modelContext: modelContext)
+                                syncHabitToCloud(habit)
                             } label: {
                                 Image(systemName: "archivebox")
                                     .font(.system(size: 13))
@@ -388,8 +376,15 @@ struct SettingsView: View {
                     .onDelete { indexSet in
                         let active = habits.filter { !$0.isArchived }
                         for index in indexSet {
-                            modelContext.delete(active[index])
+                            let target = active[index]
+                            let targetID = target.id
+                            modelContext.delete(target)
+                            if syncService.isConfigured {
+                                Task { await syncService.deleteHabit(id: targetID) }
+                            }
                         }
+                        try? modelContext.save()
+                        LocalJSONStore.save(modelContext: modelContext)
                     }
                 }
 
@@ -406,6 +401,9 @@ struct SettingsView: View {
 
                                 Button("Unarchive") {
                                     withAnimation { habit.isArchived = false }
+                                    try? modelContext.save()
+                                    LocalJSONStore.save(modelContext: modelContext)
+                                    syncHabitToCloud(habit)
                                 }
                                 .font(.hostGrotesk(.medium, size: 12))
                                 .foregroundStyle(Color.cobaltBlue)
@@ -462,48 +460,14 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { showPreferencesSheet = false }
-                        .foregroundStyle(Color.cobaltBlue)
-                }
-            }
-        }
-    }
-
-    // MARK: Supabase Sheet
-    private var supabaseSheet: some View {
-        NavigationStack {
-            Form {
-                Section(header: Text("Cloud Database (Supabase)"), footer: Text("When configured, your habit changes and daily completion stats save automatically to your Supabase cloud database.")) {
-                    HStack {
-                        Image(systemName: syncService.isConfigured ? "checkmark.circle.fill" : "icloud.slash")
-                            .foregroundStyle(syncService.isConfigured ? Color.cobaltBlue : Color.mutedText)
-                        Text(syncService.isConfigured ? "Automatic Cloud Sync Active" : "Cloud Not Configured")
-                            .font(.hostGrotesk(.medium, size: 14))
-                            .foregroundStyle(Color.primaryText)
+                    Button("Done") {
+                        LocalJSONStore.save(modelContext: modelContext)
+                        if syncService.isConfigured {
+                            Task { await syncService.syncUserPreferences() }
+                        }
+                        showPreferencesSheet = false
                     }
-
-                    TextField("Supabase URL", text: $supabaseURL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-
-                    TextField("Anon Key", text: $supabaseAnonKey)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-
-                    Button("Save Configuration") {
-                        syncService.configure(url: supabaseURL, anonKey: supabaseAnonKey)
-                        showSupabaseSheet = false
-                    }
-                    .disabled(supabaseURL.isEmpty || supabaseAnonKey.isEmpty)
-                }
-            }
-            .navigationTitle("Cloud Database")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { showSupabaseSheet = false }
-                        .foregroundStyle(Color.cobaltBlue)
+                    .foregroundStyle(Color.cobaltBlue)
                 }
             }
         }
@@ -513,6 +477,25 @@ struct SettingsView: View {
     private var dataBackupSheet: some View {
         NavigationStack {
             List {
+                Section("On-Device JSON & Cloud") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Auto-Saved as JSON", systemImage: "doc.text.fill")
+                            .font(.hostGrotesk(.medium, size: 14))
+                        Text("Your habits, logs, and settings are automatically saved on this device in Files → HabitTracker → \(LocalJSONStore.fileName).")
+                            .font(.hostGrotesk(.regular, size: 12))
+                            .foregroundStyle(Color.mutedText)
+                    }
+
+                    HStack {
+                        Label("Supabase Cloud Sync", systemImage: syncService.isConfigured ? "icloud.fill" : "icloud.slash")
+                            .font(.hostGrotesk(.medium, size: 14))
+                        Spacer()
+                        Text(syncService.isConfigured ? "Connected" : "Not Configured")
+                            .font(.hostGrotesk(.medium, size: 12))
+                            .foregroundStyle(syncService.isConfigured ? Color.cobaltBlue : Color.mutedText)
+                    }
+                }
+
                 Section("Export") {
                     Button {
                         exportJSON()
@@ -605,35 +588,44 @@ struct SettingsView: View {
         for habit in habits {
             modelContext.delete(habit)
         }
+        try? modelContext.save()
+        LocalJSONStore.clearBackupFile(modelContext: modelContext)
+        if syncService.isConfigured {
+            Task { await syncService.resetCloudData() }
+        }
+    }
+
+    private func syncHabitToCloud(_ habit: Habit) {
+        guard syncService.isConfigured else { return }
+        let cal = Calendar.current
+        let rHour = habit.reminderTime.map { cal.component(.hour, from: $0) }
+        let rMin = habit.reminderTime.map { cal.component(.minute, from: $0) }
+        let dto = CloudHabitDTO(
+            id: habit.id,
+            title: habit.title,
+            typeRaw: habit.typeRawValue,
+            scheduleDays: habit.scheduleDays,
+            reminderHour: rHour,
+            reminderMinute: rMin,
+            sortOrder: habit.sortOrder,
+            isArchived: habit.isArchived
+        )
+        Task { await syncService.syncHabit(dto) }
     }
 
     private func exportJSON() {
-        let exportData = habits.map { habit in
-            [
-                "id": habit.id.uuidString,
-                "title": habit.title,
-                "type": habit.type.rawValue,
-                "scheduleDays": habit.scheduleDays,
-                "logs": habit.logs.map { [
-                    "date": ISO8601DateFormatter().string(from: $0.date),
-                    "isCompleted": $0.isCompleted,
-                    "isSlip": $0.isSlip
-                ] }
-            ] as [String: Any]
-        }
-
-        guard let jsonData = try? JSONSerialization.data(withJSONObject: exportData, options: .prettyPrinted),
-              let jsonString = String(data: jsonData, encoding: .utf8) else { return }
-
-        shareText(jsonString, filename: "HabitTracker_Export.json")
+        guard let jsonString = LocalJSONStore.exportJSONString(modelContext: modelContext) else { return }
+        shareText(jsonString, filename: LocalJSONStore.fileName)
     }
 
     private func exportCSV() {
         var csv = "Habit,Date,Completed,Slip\n"
+        let formatter = ISO8601DateFormatter()
         for habit in habits {
+            let escapedTitle = habit.title.replacingOccurrences(of: "\"", with: "\"\"")
             for log in habit.logs {
-                let dateStr = ISO8601DateFormatter().string(from: log.date)
-                csv += "\"\(habit.title)\",\(dateStr),\(log.isCompleted),\(log.isSlip)\n"
+                let dateStr = formatter.string(from: log.date)
+                csv += "\"\(escapedTitle)\",\(dateStr),\(log.isCompleted),\(log.isSlip)\n"
             }
         }
         shareText(csv, filename: "HabitTracker_Logs.csv")
@@ -655,29 +647,10 @@ struct SettingsView: View {
         guard url.startAccessingSecurityScopedResource() else { return }
         defer { url.stopAccessingSecurityScopedResource() }
 
-        guard let data = try? Data(contentsOf: url),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
-
-        for item in json {
-            guard let title = item["title"] as? String,
-                  let typeStr = item["type"] as? String,
-                  let type = HabitType(rawValue: typeStr) else { continue }
-
-            let scheduleDays = item["scheduleDays"] as? [Int] ?? []
-            let habit = Habit(title: title, type: type, scheduleDays: scheduleDays)
-            modelContext.insert(habit)
-
-            if let logsData = item["logs"] as? [[String: Any]] {
-                for logDict in logsData {
-                    guard let dateStr = logDict["date"] as? String,
-                          let date = ISO8601DateFormatter().date(from: dateStr) else { continue }
-                    let isCompleted = logDict["isCompleted"] as? Bool ?? false
-                    let isSlip = logDict["isSlip"] as? Bool ?? false
-
-                    let log = HabitLog(date: date, isCompleted: isCompleted, isSlip: isSlip, habit: habit)
-                    modelContext.insert(log)
-                }
-            }
+        guard let data = try? Data(contentsOf: url) else { return }
+        LocalJSONStore.importBackup(from: data, modelContext: modelContext)
+        if syncService.isConfigured {
+            Task { await syncService.syncWithLocalStore(modelContext: modelContext) }
         }
     }
 }

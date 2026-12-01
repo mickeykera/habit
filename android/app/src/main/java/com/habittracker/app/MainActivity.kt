@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,10 +43,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.habittracker.app.data.AppDatabase
 import com.habittracker.app.data.Habit
+import com.habittracker.app.data.LocalJsonStore
 import com.habittracker.app.service.SupabaseSyncService
 import com.habittracker.app.theme.CardBrush
 import com.habittracker.app.theme.CardSurface
@@ -67,11 +70,15 @@ import com.habittracker.app.ui.report.ReportScreen
 import com.habittracker.app.ui.settings.SettingsScreen
 import com.habittracker.app.ui.today.AddHabitDialog
 import com.habittracker.app.ui.today.TodayScreen
+import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Initialize Firebase SDK
+        FirebaseApp.initializeApp(this)
 
         val database = AppDatabase.getInstance(this)
         val habitDao = database.habitDao()
@@ -99,6 +106,15 @@ fun MainScreen(
     var selectedIndex by remember { mutableIntStateOf(0) }
     var showAddHabitDialog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    LaunchedEffect(syncService.isConfigured) {
+        LocalJsonStore.restoreIfNeeded(context, habitDao)
+        if (syncService.isConfigured) {
+            syncService.syncWithLocalDb(habitDao)
+        }
+        LocalJsonStore.save(context, habitDao)
+    }
 
     val navItems = listOf(
         NavItem("Today", Icons.Default.Home),
@@ -187,7 +203,7 @@ fun MainScreen(
                 when (targetIndex) {
                     0 -> TodayScreen(habitDao, syncService = syncService, onOpenAdd = { showAddHabitDialog = true })
                     1 -> CalendarScreen(habitDao, onOpenAdd = { showAddHabitDialog = true })
-                    2 -> FriendsScreen(syncService)
+                    2 -> FriendsScreen(syncService, habitDao)
                     3 -> ReportScreen(habitDao)
                     4 -> SettingsScreen(habitDao, syncService, onSignOut = onSignOut)
                 }
@@ -199,13 +215,16 @@ fun MainScreen(
                 onDismiss = { showAddHabitDialog = false },
                 onSave = { title, type, days ->
                     scope.launch {
-                        habitDao.insertHabit(
-                            Habit(
-                                title = title,
-                                type = type.value,
-                                scheduleDays = days.joinToString(",")
-                            )
+                        val newHabit = Habit(
+                            title = title,
+                            type = type.value,
+                            scheduleDays = days.joinToString(",")
                         )
+                        habitDao.insertHabit(newHabit)
+                        LocalJsonStore.save(context, habitDao)
+                        if (syncService.isConfigured) {
+                            syncService.syncHabit(newHabit)
+                        }
                     }
                     showAddHabitDialog = false
                 }

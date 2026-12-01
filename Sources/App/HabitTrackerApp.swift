@@ -1,8 +1,10 @@
 import SwiftUI
 import SwiftData
+import FirebaseCore
 
 @main
 struct HabitTrackerApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @State private var syncService = SupabaseSyncService()
 
     var body: some Scene {

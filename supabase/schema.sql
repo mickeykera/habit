@@ -16,14 +16,17 @@ CREATE TABLE IF NOT EXISTS profiles (
 ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
 
 -- Anyone can look up profiles (needed for friend code lookup)
+DROP POLICY IF EXISTS "profiles_select" ON profiles;
 CREATE POLICY "profiles_select" ON profiles
     FOR SELECT USING (true);
 
 -- Users can only insert their own profile
+DROP POLICY IF EXISTS "profiles_insert" ON profiles;
 CREATE POLICY "profiles_insert" ON profiles
     FOR INSERT WITH CHECK (auth.uid() = id);
 
 -- Users can only update their own profile
+DROP POLICY IF EXISTS "profiles_update" ON profiles;
 CREATE POLICY "profiles_update" ON profiles
     FOR UPDATE USING (auth.uid() = id);
 
@@ -45,18 +48,21 @@ CREATE TABLE IF NOT EXISTS friend_connections (
 ALTER TABLE friend_connections ENABLE ROW LEVEL SECURITY;
 
 -- Users can see their own connections
+DROP POLICY IF EXISTS "friends_select" ON friend_connections;
 CREATE POLICY "friends_select" ON friend_connections
     FOR SELECT USING (
         auth.uid() = user_id_a OR auth.uid() = user_id_b
     );
 
 -- Users can create connections they are part of
+DROP POLICY IF EXISTS "friends_insert" ON friend_connections;
 CREATE POLICY "friends_insert" ON friend_connections
     FOR INSERT WITH CHECK (
         auth.uid() = user_id_a OR auth.uid() = user_id_b
     );
 
 -- Users can delete connections they are part of
+DROP POLICY IF EXISTS "friends_delete" ON friend_connections;
 CREATE POLICY "friends_delete" ON friend_connections
     FOR DELETE USING (
         auth.uid() = user_id_a OR auth.uid() = user_id_b
@@ -84,14 +90,17 @@ CREATE TABLE IF NOT EXISTS daily_stats (
 ALTER TABLE daily_stats ENABLE ROW LEVEL SECURITY;
 
 -- Users can insert their own stats
+DROP POLICY IF EXISTS "daily_stats_insert" ON daily_stats;
 CREATE POLICY "daily_stats_insert" ON daily_stats
     FOR INSERT WITH CHECK (auth.uid() = user_id);
 
 -- Users can update their own stats
+DROP POLICY IF EXISTS "daily_stats_update" ON daily_stats;
 CREATE POLICY "daily_stats_update" ON daily_stats
     FOR UPDATE USING (auth.uid() = user_id);
 
 -- Users can read their own stats OR stats of connected friends
+DROP POLICY IF EXISTS "daily_stats_select" ON daily_stats;
 CREATE POLICY "daily_stats_select" ON daily_stats
     FOR SELECT USING (
         auth.uid() = user_id
@@ -114,23 +123,32 @@ CREATE TABLE IF NOT EXISTS habits (
     title TEXT NOT NULL,
     type TEXT NOT NULL DEFAULT 'build',
     schedule_days TEXT NOT NULL DEFAULT '0,1,2,3,4,5,6',
+    reminder_hour INT,
+    reminder_minute INT,
     sort_order INT NOT NULL DEFAULT 0,
     is_archived BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE habits ADD COLUMN IF NOT EXISTS reminder_hour INT;
+ALTER TABLE habits ADD COLUMN IF NOT EXISTS reminder_minute INT;
+
 ALTER TABLE habits ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "habits_select" ON habits;
 CREATE POLICY "habits_select" ON habits
     FOR SELECT USING (auth.uid() = user_id);
 
+DROP POLICY IF EXISTS "habits_insert" ON habits;
 CREATE POLICY "habits_insert" ON habits
     FOR INSERT WITH CHECK (auth.uid() = user_id);
 
+DROP POLICY IF EXISTS "habits_update" ON habits;
 CREATE POLICY "habits_update" ON habits
     FOR UPDATE USING (auth.uid() = user_id);
 
+DROP POLICY IF EXISTS "habits_delete" ON habits;
 CREATE POLICY "habits_delete" ON habits
     FOR DELETE USING (auth.uid() = user_id);
 
@@ -153,19 +171,89 @@ CREATE TABLE IF NOT EXISTS habit_logs (
 
 ALTER TABLE habit_logs ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "habit_logs_select" ON habit_logs;
 CREATE POLICY "habit_logs_select" ON habit_logs
     FOR SELECT USING (auth.uid() = user_id);
 
+DROP POLICY IF EXISTS "habit_logs_insert" ON habit_logs;
 CREATE POLICY "habit_logs_insert" ON habit_logs
     FOR INSERT WITH CHECK (auth.uid() = user_id);
 
+DROP POLICY IF EXISTS "habit_logs_update" ON habit_logs;
 CREATE POLICY "habit_logs_update" ON habit_logs
     FOR UPDATE USING (auth.uid() = user_id);
 
+DROP POLICY IF EXISTS "habit_logs_delete" ON habit_logs;
 CREATE POLICY "habit_logs_delete" ON habit_logs
     FOR DELETE USING (auth.uid() = user_id);
 
 CREATE INDEX IF NOT EXISTS idx_habit_logs_user_date ON habit_logs(user_id, date);
+
+-- ============================================================
+-- 6. DAILY MOODS (User Daily Mood Check-ins)
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS daily_moods (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    date DATE NOT NULL,
+    mood TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(user_id, date)
+);
+
+ALTER TABLE daily_moods ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "daily_moods_select" ON daily_moods;
+CREATE POLICY "daily_moods_select" ON daily_moods
+    FOR SELECT USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "daily_moods_insert" ON daily_moods;
+CREATE POLICY "daily_moods_insert" ON daily_moods
+    FOR INSERT WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "daily_moods_update" ON daily_moods;
+CREATE POLICY "daily_moods_update" ON daily_moods
+    FOR UPDATE USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "daily_moods_delete" ON daily_moods;
+CREATE POLICY "daily_moods_delete" ON daily_moods
+    FOR DELETE USING (auth.uid() = user_id);
+
+CREATE INDEX IF NOT EXISTS idx_daily_moods_user_date ON daily_moods(user_id, date);
+
+-- ============================================================
+-- 7. USER PREFERENCES (Settings Synced Across Devices)
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS user_preferences (
+    user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    week_start_day TEXT NOT NULL DEFAULT 'Monday',
+    default_habit_type TEXT NOT NULL DEFAULT 'build',
+    haptics_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    daily_reminder_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    daily_reminder_hour INT NOT NULL DEFAULT 9,
+    daily_reminder_minute INT NOT NULL DEFAULT 0,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE user_preferences ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "user_preferences_select" ON user_preferences;
+CREATE POLICY "user_preferences_select" ON user_preferences
+    FOR SELECT USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "user_preferences_insert" ON user_preferences;
+CREATE POLICY "user_preferences_insert" ON user_preferences
+    FOR INSERT WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "user_preferences_update" ON user_preferences;
+CREATE POLICY "user_preferences_update" ON user_preferences
+    FOR UPDATE USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "user_preferences_delete" ON user_preferences;
+CREATE POLICY "user_preferences_delete" ON user_preferences
+    FOR DELETE USING (auth.uid() = user_id);
 
 -- ============================================================
 -- ENABLE ANONYMOUS AUTH

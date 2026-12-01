@@ -34,6 +34,22 @@ jobs:
           mkdir -p Resources/Fonts
           xcodegen generate
 
+      - name: Inject Supabase Config (if secrets provided)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_ANON_KEY" ]; then
+            python3 - <<'EOF'
+          import os, pathlib
+          p = pathlib.Path("Sources/Config/AppConfig.swift")
+          text = p.read_text()
+          text = text.replace('defaultSupabaseURL: String = ""', f'defaultSupabaseURL: String = "{os.environ["SUPABASE_URL"]}"')
+          text = text.replace('defaultSupabaseAnonKey: String = ""', f'defaultSupabaseAnonKey: String = "{os.environ["SUPABASE_ANON_KEY"]}"')
+          p.write_text(text)
+          EOF
+          fi
+
       - name: Resolve packages
         run: |
           xcodebuild \
@@ -96,6 +112,22 @@ jobs:
 
       - name: Make Gradle Wrapper Executable
         run: chmod +x android/gradlew
+
+      - name: Inject Supabase Config (if secrets provided)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_ANON_KEY" ]; then
+            python3 - <<'EOF'
+          import os, pathlib
+          p = pathlib.Path("android/app/src/main/java/com/habittracker/app/config/AppConfig.kt")
+          text = p.read_text()
+          text = text.replace('DEFAULT_SUPABASE_URL: String = ""', f'DEFAULT_SUPABASE_URL: String = "{os.environ["SUPABASE_URL"]}"')
+          text = text.replace('DEFAULT_SUPABASE_ANON_KEY: String = ""', f'DEFAULT_SUPABASE_ANON_KEY: String = "{os.environ["SUPABASE_ANON_KEY"]}"')
+          p.write_text(text)
+          EOF
+          fi
 
       - name: Build APK with Gradle
         working-directory: android

@@ -5,6 +5,7 @@ import UserNotifications
 struct AddHabitSheet: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(SupabaseSyncService.self) private var syncService
 
     let existingHabit: Habit?
 
@@ -226,11 +227,13 @@ struct AddHabitSheet: View {
         let scheduleDays = isDaily ? [Int]() : Array(selectedDays).sorted()
         let reminder: Date? = hasReminder ? reminderTime : nil
 
+        let savedHabit: Habit
         if let habit = existingHabit {
             habit.title = trimmedTitle
             habit.type = habitType
             habit.scheduleDays = scheduleDays
             habit.reminderTime = reminder
+            savedHabit = habit
         } else {
             let habit = Habit(
                 title: trimmedTitle,
@@ -239,6 +242,29 @@ struct AddHabitSheet: View {
                 reminderTime: reminder
             )
             modelContext.insert(habit)
+            savedHabit = habit
+        }
+
+        try? modelContext.save()
+        LocalJSONStore.save(modelContext: modelContext)
+
+        if syncService.isConfigured {
+            let cal = Calendar.current
+            let rHour = savedHabit.reminderTime.map { cal.component(.hour, from: $0) }
+            let rMin = savedHabit.reminderTime.map { cal.component(.minute, from: $0) }
+            let dto = CloudHabitDTO(
+                id: savedHabit.id,
+                title: savedHabit.title,
+                typeRaw: savedHabit.typeRawValue,
+                scheduleDays: savedHabit.scheduleDays,
+                reminderHour: rHour,
+                reminderMinute: rMin,
+                sortOrder: savedHabit.sortOrder,
+                isArchived: savedHabit.isArchived
+            )
+            Task {
+                await syncService.syncHabit(dto)
+            }
         }
 
         if hasReminder {
@@ -257,14 +283,38 @@ struct AddHabitSheet: View {
     private func archiveHabit() {
         guard let habit = existingHabit else { return }
         habit.isArchived = true
+        try? modelContext.save()
+        LocalJSONStore.save(modelContext: modelContext)
         removeNotifications(for: habit.id)
+        if syncService.isConfigured {
+            let cal = Calendar.current
+            let rHour = habit.reminderTime.map { cal.component(.hour, from: $0) }
+            let rMin = habit.reminderTime.map { cal.component(.minute, from: $0) }
+            let dto = CloudHabitDTO(
+                id: habit.id,
+                title: habit.title,
+                typeRaw: habit.typeRawValue,
+                scheduleDays: habit.scheduleDays,
+                reminderHour: rHour,
+                reminderMinute: rMin,
+                sortOrder: habit.sortOrder,
+                isArchived: true
+            )
+            Task { await syncService.syncHabit(dto) }
+        }
         dismiss()
     }
 
     private func deleteHabit() {
         guard let habit = existingHabit else { return }
-        removeNotifications(for: habit.id)
+        let habitID = habit.id
+        removeNotifications(for: habitID)
         modelContext.delete(habit)
+        try? modelContext.save()
+        LocalJSONStore.save(modelContext: modelContext)
+        if syncService.isConfigured {
+            Task { await syncService.deleteHabit(id: habitID) }
+        }
         dismiss()
     }
 
@@ -323,4 +373,5 @@ struct AddHabitSheet: View {
 
 #Preview {
     AddHabitSheet()
+        .environment(SupabaseSyncService())
 }

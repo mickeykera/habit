@@ -182,12 +182,21 @@ struct TodayView: View {
     }
 
     private func toggleCompletion(for habit: Habit) {
+        let isCurrentlyDone = logFor(habit: habit)?.isCompleted ?? false
         withAnimation(.snappySpring) {
             HabitLog.toggleLog(
                 for: habit,
                 on: selectedDate,
                 context: modelContext
             )
+        }
+        try? modelContext.save()
+        LocalJSONStore.save(modelContext: modelContext)
+        if !isCurrentlyDone {
+            FirebaseAnalyticsHelper.logHabitCompleted(habitType: habit.title)
+        }
+        if let updatedLog = logFor(habit: habit) {
+            syncLogToCloud(updatedLog, habitId: habit.id)
         }
         autoSyncDailyStats()
     }
@@ -201,7 +210,26 @@ struct TodayView: View {
                 context: modelContext
             )
         }
+        try? modelContext.save()
+        LocalJSONStore.save(modelContext: modelContext)
+        if let updatedLog = logFor(habit: habit) {
+            syncLogToCloud(updatedLog, habitId: habit.id)
+        }
         autoSyncDailyStats()
+    }
+
+    private func syncLogToCloud(_ log: HabitLog, habitId: UUID) {
+        guard syncService.isConfigured else { return }
+        let dto = CloudHabitLogDTO(
+            id: log.id,
+            habitId: habitId,
+            date: log.date,
+            isCompleted: log.isCompleted,
+            isSlip: log.isSlip
+        )
+        Task {
+            await syncService.syncHabitLog(dto)
+        }
     }
 
     private func autoSyncDailyStats() {

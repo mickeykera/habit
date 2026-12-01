@@ -15,7 +15,16 @@ interface HabitDao {
     fun getActiveHabits(): Flow<List<Habit>>
 
     @Query("SELECT * FROM habits ORDER BY sortOrder ASC")
+    fun getAllHabitsFlow(): Flow<List<Habit>>
+
+    @Query("SELECT * FROM habits ORDER BY sortOrder ASC")
     suspend fun getAllHabits(): List<Habit>
+
+    @Query("SELECT * FROM habits WHERE id = :id LIMIT 1")
+    suspend fun getHabitById(id: String): Habit?
+
+    @Query("SELECT * FROM habit_logs")
+    fun getAllLogs(): Flow<List<HabitLog>>
 
     @Query("SELECT * FROM habit_logs WHERE dateString = :dateString")
     fun getLogsForDate(dateString: String): Flow<List<HabitLog>>

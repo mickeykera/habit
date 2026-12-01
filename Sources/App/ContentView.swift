@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 
 enum AppTab: Int, CaseIterable, Sendable {
     case today = 0
@@ -30,6 +31,7 @@ enum AppTab: Int, CaseIterable, Sendable {
 
 struct ContentView: View {
     @Environment(SupabaseSyncService.self) private var syncService
+    @Environment(\.modelContext) private var modelContext
     @State private var selectedTab: AppTab = .today
     @State private var showAddHabitSheet = false
 
@@ -69,6 +71,11 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showAddHabitSheet) {
             AddHabitSheet()
+        }
+        .task(id: syncService.isAuthenticated) {
+            LocalJSONStore.restoreIfNeeded(modelContext: modelContext)
+            await syncService.syncWithLocalStore(modelContext: modelContext)
+            LocalJSONStore.save(modelContext: modelContext)
         }
     }
 

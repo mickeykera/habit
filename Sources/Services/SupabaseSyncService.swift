@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import Supabase
+import SwiftData
 
 // MARK: - Timeframe
 
@@ -40,7 +41,48 @@ struct FriendStats: Codable, Identifiable, Sendable {
     }
 }
 
-// MARK: - Supabase Data Payloads (Strictly Anonymized — Never Contains Habit Names)
+// MARK: - Sendable Sync DTOs
+
+struct CloudHabitDTO: Sendable {
+    let id: UUID
+    let title: String
+    let typeRaw: String
+    let scheduleDays: [Int]
+    let reminderHour: Int?
+    let reminderMinute: Int?
+    let sortOrder: Int
+    let isArchived: Bool
+
+    init(
+        id: UUID,
+        title: String,
+        typeRaw: String,
+        scheduleDays: [Int],
+        reminderHour: Int? = nil,
+        reminderMinute: Int? = nil,
+        sortOrder: Int,
+        isArchived: Bool
+    ) {
+        self.id = id
+        self.title = title
+        self.typeRaw = typeRaw
+        self.scheduleDays = scheduleDays
+        self.reminderHour = reminderHour
+        self.reminderMinute = reminderMinute
+        self.sortOrder = sortOrder
+        self.isArchived = isArchived
+    }
+}
+
+struct CloudHabitLogDTO: Sendable {
+    let id: UUID
+    let habitId: UUID
+    let date: Date
+    let isCompleted: Bool
+    let isSlip: Bool
+}
+
+// MARK: - Supabase Data Payloads
 
 private struct ProfileRowPayload: Encodable, Sendable {
     let id: String
@@ -63,16 +105,52 @@ private struct FriendConnectionRowPayload: Encodable, Sendable {
     let user_id_b: String
 }
 
+private struct HabitRowPayload: Codable, Sendable {
+    let id: UUID
+    let user_id: UUID
+    let title: String
+    let type: String
+    let schedule_days: String
+    let reminder_hour: Int?
+    let reminder_minute: Int?
+    let sort_order: Int
+    let is_archived: Bool
+    let updated_at: String
+}
+
+private struct HabitLogRowPayload: Codable, Sendable {
+    let id: UUID
+    let user_id: UUID
+    let habit_id: UUID
+    let date: String
+    let is_completed: Bool
+    let is_slip: Bool
+    let updated_at: String
+}
+
+private struct UserPreferencesRowPayload: Codable, Sendable {
+    let user_id: UUID
+    let week_start_day: String
+    let default_habit_type: String
+    let haptics_enabled: Bool
+    let daily_reminder_enabled: Bool
+    let daily_reminder_hour: Int
+    let daily_reminder_minute: Int
+    let updated_at: String
+}
+
 // MARK: - SupabaseSyncService
 
+@MainActor
 @Observable
-final class SupabaseSyncService: @unchecked Sendable {
+final class SupabaseSyncService {
 
     // MARK: Published State
 
     var isConfigured: Bool = false
     var isSyncing: Bool = false
     var isAuthenticated: Bool = false
+    var hasCloudSession: Bool = false
     var currentUserEmail: String?
     var lastSyncDate: Date?
     var displayName: String = "Habit Tracker"
@@ -80,13 +158,11 @@ final class SupabaseSyncService: @unchecked Sendable {
     var friends: [FriendStats] = []
 
     var supabaseURL: String {
-        let saved = UserDefaults.standard.string(forKey: "supabase_url") ?? ""
-        return saved.isEmpty ? AppConfig.defaultSupabaseURL : saved
+        AppConfig.defaultSupabaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var supabaseAnonKey: String {
-        let saved = UserDefaults.standard.string(forKey: "supabase_anon_key") ?? ""
-        return saved.isEmpty ? AppConfig.defaultSupabaseAnonKey : saved
+        AppConfig.defaultSupabaseAnonKey.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: Private
@@ -112,38 +188,10 @@ final class SupabaseSyncService: @unchecked Sendable {
         }
         self.isAuthenticated = savedAuth
 
-        let effectiveURL = self.supabaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveKey = self.supabaseAnonKey.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if let url = URL(string: effectiveURL), !effectiveURL.isEmpty, !effectiveKey.isEmpty {
-            self.client = SupabaseClient(supabaseURL: url, supabaseKey: effectiveKey)
+        if let url = URL(string: supabaseURL), !supabaseURL.isEmpty, !supabaseAnonKey.isEmpty {
+            self.client = SupabaseClient(supabaseURL: url, supabaseKey: supabaseAnonKey)
             self.isConfigured = true
-
-            Task { [weak self] in
-                guard let self else { return }
-                if let session = try? await self.client?.auth.session {
-                    await MainActor.run {
-                        self.isAuthenticated = true
-                        self.currentUserEmail = session.user.email
-                    }
-                    try? await self.ensureUser()
-                }
-            }
         }
-    }
-
-    // MARK: - Configuration
-
-    func configure(url: String, anonKey: String) {
-        let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedKey = anonKey.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        UserDefaults.standard.set(trimmedURL, forKey: "supabase_url")
-        UserDefaults.standard.set(trimmedKey, forKey: "supabase_anon_key")
-
-        guard let supabaseURL = URL(string: trimmedURL), !trimmedURL.isEmpty, !trimmedKey.isEmpty else { return }
-        self.client = SupabaseClient(supabaseURL: supabaseURL, supabaseKey: trimmedKey)
-        self.isConfigured = true
     }
 
     // MARK: - Friend Code Generation
@@ -153,31 +201,91 @@ final class SupabaseSyncService: @unchecked Sendable {
         return String((0..<6).map { _ in characters.randomElement()! })
     }
 
+    // MARK: - Automatic Cloud Session
+
+    /// Restores an existing Supabase session or signs in anonymously so cloud sync works out of the box.
+    func ensureSession() async -> Bool {
+        guard let client else { return false }
+
+        if let session = try? await client.auth.session {
+            applySession(session)
+            try? await ensureUser()
+            return true
+        }
+
+        if let session = try? await client.auth.signInAnonymously() {
+            applySession(session)
+            try? await ensureUser()
+            return true
+        }
+
+        return false
+    }
+
+    private func applySession(_ session: Session) {
+        hasCloudSession = true
+        let email = session.user.email
+        let isPermanent = !(session.user.isAnonymous) && !(email ?? "").isEmpty
+        isAuthenticated = isPermanent
+        currentUserEmail = email
+        if isPermanent {
+            UserDefaults.standard.set(email, forKey: "currentUserEmail")
+            UserDefaults.standard.set(true, forKey: "is_authenticated")
+        }
+        if case let .string(metaName) = session.user.userMetadata["display_name"], !metaName.isEmpty {
+            displayName = metaName
+            UserDefaults.standard.set(metaName, forKey: "displayName")
+        }
+    }
+
     // MARK: - Auth
 
     /// Sign up with email, password, and display name using Supabase Auth.
+    /// If an anonymous cloud session is active, links the credentials to keep existing habits and friends.
     func signUp(email: String, password: String, displayName: String) async throws {
         guard let client else {
-            throw NSError(domain: "Supabase", code: 400, userInfo: [NSLocalizedDescriptionKey: "Supabase client not initialized. Check your project URL and Anon key."])
+            throw NSError(domain: "Supabase", code: 400, userInfo: [NSLocalizedDescriptionKey: "Built-in cloud sync is not configured in AppConfig."])
         }
 
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        _ = try await client.auth.signUp(
+        if hasCloudSession && !isAuthenticated {
+            do {
+                _ = try await client.auth.update(
+                    user: UserAttributes(
+                        email: trimmedEmail,
+                        password: password,
+                        data: ["display_name": .string(trimmedName)]
+                    )
+                )
+                self.displayName = trimmedName.isEmpty ? "Habit Tracker" : trimmedName
+                self.currentUserEmail = trimmedEmail
+                self.isAuthenticated = true
+                self.hasCloudSession = true
+                UserDefaults.standard.set(self.displayName, forKey: "displayName")
+                UserDefaults.standard.set(self.currentUserEmail, forKey: "currentUserEmail")
+                UserDefaults.standard.set(true, forKey: "is_authenticated")
+                try? await ensureUser()
+                return
+            } catch {
+                // Fall back to creating a fresh account if anonymous linking is rejected
+            }
+        }
+
+        let response = try await client.auth.signUp(
             email: trimmedEmail,
             password: password,
             data: ["display_name": .string(trimmedName)]
         )
 
-        await MainActor.run {
-            self.displayName = trimmedName.isEmpty ? "Habit Tracker" : trimmedName
-            self.currentUserEmail = trimmedEmail
-            self.isAuthenticated = true
-            UserDefaults.standard.set(self.displayName, forKey: "displayName")
-            UserDefaults.standard.set(self.currentUserEmail, forKey: "currentUserEmail")
-            UserDefaults.standard.set(true, forKey: "is_authenticated")
-        }
+        self.displayName = trimmedName.isEmpty ? "Habit Tracker" : trimmedName
+        self.currentUserEmail = trimmedEmail
+        self.isAuthenticated = true
+        self.hasCloudSession = response.session != nil
+        UserDefaults.standard.set(self.displayName, forKey: "displayName")
+        UserDefaults.standard.set(self.currentUserEmail, forKey: "currentUserEmail")
+        UserDefaults.standard.set(true, forKey: "is_authenticated")
 
         try? await ensureUser()
     }
@@ -185,22 +293,21 @@ final class SupabaseSyncService: @unchecked Sendable {
     /// Sign in with existing email and password.
     func signIn(email: String, password: String) async throws {
         guard let client else {
-            throw NSError(domain: "Supabase", code: 400, userInfo: [NSLocalizedDescriptionKey: "Supabase client not initialized. Check your project URL and Anon key."])
+            throw NSError(domain: "Supabase", code: 400, userInfo: [NSLocalizedDescriptionKey: "Built-in cloud sync is not configured in AppConfig."])
         }
 
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         let session = try await client.auth.signIn(email: trimmedEmail, password: password)
 
-        await MainActor.run {
-            self.currentUserEmail = session.user.email ?? trimmedEmail
-            if case let .string(metaName) = session.user.userMetadata["display_name"], !metaName.isEmpty {
-                self.displayName = metaName
-                UserDefaults.standard.set(metaName, forKey: "displayName")
-            }
-            self.isAuthenticated = true
-            UserDefaults.standard.set(self.currentUserEmail, forKey: "currentUserEmail")
-            UserDefaults.standard.set(true, forKey: "is_authenticated")
+        self.currentUserEmail = session.user.email ?? trimmedEmail
+        if case let .string(metaName) = session.user.userMetadata["display_name"], !metaName.isEmpty {
+            self.displayName = metaName
+            UserDefaults.standard.set(metaName, forKey: "displayName")
         }
+        self.isAuthenticated = true
+        self.hasCloudSession = true
+        UserDefaults.standard.set(self.currentUserEmail, forKey: "currentUserEmail")
+        UserDefaults.standard.set(true, forKey: "is_authenticated")
 
         try? await ensureUser()
     }
@@ -208,7 +315,7 @@ final class SupabaseSyncService: @unchecked Sendable {
     /// Retrieve OAuth authorization URL for the given provider.
     func getOAuthURL(provider: Provider, redirectTo: URL? = nil) async throws -> URL {
         guard let client else {
-            throw NSError(domain: "Supabase", code: 400, userInfo: [NSLocalizedDescriptionKey: "Supabase client not initialized."])
+            throw NSError(domain: "Supabase", code: 400, userInfo: [NSLocalizedDescriptionKey: "Built-in cloud sync is not configured in AppConfig."])
         }
         return try await client.auth.getOAuthSignInURL(provider: provider, redirectTo: redirectTo)
     }
@@ -216,33 +323,37 @@ final class SupabaseSyncService: @unchecked Sendable {
     /// Sign out and clear active session.
     func signOut() async {
         try? await client?.auth.signOut()
-        await MainActor.run {
-            self.isAuthenticated = false
-            self.currentUserEmail = nil
-            UserDefaults.standard.removeObject(forKey: "is_authenticated")
-            UserDefaults.standard.removeObject(forKey: "currentUserEmail")
-        }
+        self.isAuthenticated = false
+        self.hasCloudSession = false
+        self.currentUserEmail = nil
+        UserDefaults.standard.removeObject(forKey: "is_authenticated")
+        UserDefaults.standard.removeObject(forKey: "currentUserEmail")
     }
 
-    /// Retrieve the current authenticated user's ID.
-    private func currentUserID() async throws -> UUID? {
+    /// Retrieve the current authenticated/anonymous user's ID, initializing an anonymous session if needed.
+    private func currentUserID() async -> UUID? {
         guard let client else { return nil }
-        let session = try? await client.auth.session
-        return session?.user.id
+        if let session = try? await client.auth.session {
+            hasCloudSession = true
+            return session.user.id
+        }
+        if let session = try? await client.auth.signInAnonymously() {
+            applySession(session)
+            return session.user.id
+        }
+        return nil
     }
 
     /// Ensure the current user has a session, a friend code, and a profile row.
     func ensureUser() async throws {
         guard let client else { return }
-        guard let userID = try await currentUserID() else { return }
+        guard let userID = await currentUserID() else { return }
 
-        // Generate and persist a friend code if we don't have one yet.
         if friendCode.isEmpty {
             friendCode = generateFriendCode()
             UserDefaults.standard.set(friendCode, forKey: "friendCode")
         }
 
-        // Upsert the profile row.
         let payload = ProfileRowPayload(
             id: userID.uuidString,
             display_name: displayName,
@@ -252,6 +363,216 @@ final class SupabaseSyncService: @unchecked Sendable {
         try await client.from("profiles")
             .upsert(payload, onConflict: "id")
             .execute()
+    }
+
+    // MARK: - Automatic Cloud Database Sync (Habits & Logs)
+
+    /// Upsert a single habit to Supabase.
+    func syncHabit(_ habit: CloudHabitDTO) async {
+        guard let client, let userID = await currentUserID() else { return }
+        try? await ensureUser()
+
+        let scheduleString = habit.scheduleDays.isEmpty
+            ? "0,1,2,3,4,5,6"
+            : habit.scheduleDays.map(String.init).joined(separator: ",")
+
+        let payload = HabitRowPayload(
+            id: habit.id,
+            user_id: userID,
+            title: habit.title,
+            type: habit.typeRaw,
+            schedule_days: scheduleString,
+            reminder_hour: habit.reminderHour,
+            reminder_minute: habit.reminderMinute,
+            sort_order: habit.sortOrder,
+            is_archived: habit.isArchived,
+            updated_at: Self.iso8601TimestampString(for: .now)
+        )
+
+        try? await client.from("habits")
+            .upsert(payload, onConflict: "id")
+            .execute()
+        lastSyncDate = .now
+    }
+
+    /// Upsert user preferences to Supabase.
+    func syncUserPreferences() async {
+        guard let client, let userID = await currentUserID() else { return }
+        try? await ensureUser()
+
+        let defaults = UserDefaults.standard
+        let payload = UserPreferencesRowPayload(
+            user_id: userID,
+            week_start_day: defaults.string(forKey: "weekStartDay") ?? "Monday",
+            default_habit_type: defaults.string(forKey: "defaultHabitType") ?? "build",
+            haptics_enabled: defaults.object(forKey: "hapticsEnabled") as? Bool ?? true,
+            daily_reminder_enabled: defaults.bool(forKey: "dailyReminderEnabled"),
+            daily_reminder_hour: defaults.object(forKey: "dailyReminderHour") as? Int ?? 9,
+            daily_reminder_minute: defaults.object(forKey: "dailyReminderMinute") as? Int ?? 0,
+            updated_at: Self.iso8601TimestampString(for: .now)
+        )
+
+        try? await client.from("user_preferences")
+            .upsert(payload, onConflict: "user_id")
+            .execute()
+        lastSyncDate = .now
+    }
+
+    /// Delete a habit from Supabase (cascades logs).
+    func deleteHabit(id: UUID) async {
+        guard let client, let userID = await currentUserID() else { return }
+        try? await client.from("habits")
+            .delete()
+            .eq("id", value: id.uuidString)
+            .eq("user_id", value: userID.uuidString)
+            .execute()
+        lastSyncDate = .now
+    }
+
+    /// Upsert a single habit log to Supabase.
+    func syncHabitLog(_ log: CloudHabitLogDTO) async {
+        guard let client, let userID = await currentUserID() else { return }
+        try? await ensureUser()
+
+        let payload = HabitLogRowPayload(
+            id: log.id,
+            user_id: userID,
+            habit_id: log.habitId,
+            date: Self.iso8601DateString(for: log.date),
+            is_completed: log.isCompleted,
+            is_slip: log.isSlip,
+            updated_at: Self.iso8601TimestampString(for: .now)
+        )
+
+        try? await client.from("habit_logs")
+            .upsert(payload, onConflict: "habit_id,date")
+            .execute()
+        lastSyncDate = .now
+    }
+
+    /// Delete all habits, logs, preferences, moods, and daily stats for the current user in Supabase.
+    func resetCloudData() async {
+        guard let client, let userID = await currentUserID() else { return }
+        let uid = userID.uuidString
+        try? await client.from("habit_logs").delete().eq("user_id", value: uid).execute()
+        try? await client.from("habits").delete().eq("user_id", value: uid).execute()
+        try? await client.from("daily_stats").delete().eq("user_id", value: uid).execute()
+        try? await client.from("daily_moods").delete().eq("user_id", value: uid).execute()
+        try? await client.from("user_preferences").delete().eq("user_id", value: uid).execute()
+        lastSyncDate = .now
+    }
+
+    /// Bidirectional sync: ensures session, pulls remote habits/logs into SwiftData, and pushes local items up.
+    func syncWithLocalStore(modelContext: ModelContext) async {
+        guard isConfigured, let client else { return }
+        guard await ensureSession(), let userID = await currentUserID() else { return }
+
+        isSyncing = true
+        defer { isSyncing = false }
+
+        let uid = userID.uuidString
+        let remoteHabits: [HabitRowPayload] = (try? await client.from("habits")
+            .select()
+            .eq("user_id", value: uid)
+            .execute()
+            .value) ?? []
+
+        let remoteLogs: [HabitLogRowPayload] = (try? await client.from("habit_logs")
+            .select()
+            .eq("user_id", value: uid)
+            .execute()
+            .value) ?? []
+
+        let localHabits = (try? modelContext.fetch(FetchDescriptor<Habit>())) ?? []
+        var localHabitById = Dictionary(uniqueKeysWithValues: localHabits.map { ($0.id, $0) })
+
+        for remote in remoteHabits {
+            let reminderDate = Self.reminderDate(hour: remote.reminder_hour, minute: remote.reminder_minute)
+            if let existing = localHabitById[remote.id] {
+                existing.title = remote.title
+                existing.typeRawValue = remote.type
+                existing.scheduleDays = Self.parseScheduleDays(remote.schedule_days)
+                existing.reminderTime = reminderDate
+                existing.sortOrder = remote.sort_order
+                existing.isArchived = remote.is_archived
+            } else {
+                let inserted = Habit(
+                    id: remote.id,
+                    title: remote.title,
+                    type: HabitType(rawValue: remote.type) ?? .build,
+                    scheduleDays: Self.parseScheduleDays(remote.schedule_days),
+                    reminderTime: reminderDate,
+                    isArchived: remote.is_archived,
+                    sortOrder: remote.sort_order
+                )
+                modelContext.insert(inserted)
+                localHabitById[remote.id] = inserted
+            }
+        }
+
+        let dateFormatter = DateFormatter()
+        dateFormatter.dateFormat = "yyyy-MM-dd"
+        dateFormatter.timeZone = .current
+
+        for remoteLog in remoteLogs {
+            guard let habit = localHabitById[remoteLog.habit_id],
+                  let parsedDate = dateFormatter.date(from: remoteLog.date) else { continue }
+            let day = Calendar.current.startOfDay(for: parsedDate)
+            if let existingLog = habit.logs.first(where: { Calendar.current.isDate($0.date, inSameDayAs: day) }) {
+                existingLog.isCompleted = remoteLog.is_completed
+                existingLog.isSlip = remoteLog.is_slip
+            } else {
+                let newLog = HabitLog(
+                    id: remoteLog.id,
+                    date: day,
+                    isCompleted: remoteLog.is_completed,
+                    isSlip: remoteLog.is_slip,
+                    habit: habit
+                )
+                modelContext.insert(newLog)
+            }
+        }
+
+        try? modelContext.save()
+
+        // Push any local-only habits and logs up to Supabase
+        let remoteHabitIDs = Set(remoteHabits.map(\.id))
+        let remoteLogKeys = Set(remoteLogs.map { "\($0.habit_id.uuidString)_\($0.date)" })
+        let calendar = Calendar.current
+
+        let allLocalHabits = (try? modelContext.fetch(FetchDescriptor<Habit>())) ?? []
+        for habit in allLocalHabits {
+            if !remoteHabitIDs.contains(habit.id) {
+                let rHour = habit.reminderTime.map { calendar.component(.hour, from: $0) }
+                let rMin = habit.reminderTime.map { calendar.component(.minute, from: $0) }
+                await syncHabit(CloudHabitDTO(
+                    id: habit.id,
+                    title: habit.title,
+                    typeRaw: habit.typeRawValue,
+                    scheduleDays: habit.scheduleDays,
+                    reminderHour: rHour,
+                    reminderMinute: rMin,
+                    sortOrder: habit.sortOrder,
+                    isArchived: habit.isArchived
+                ))
+            }
+            for log in habit.logs {
+                let key = "\(habit.id.uuidString)_\(Self.iso8601DateString(for: log.date))"
+                if !remoteLogKeys.contains(key) {
+                    await syncHabitLog(CloudHabitLogDTO(
+                        id: log.id,
+                        habitId: habit.id,
+                        date: log.date,
+                        isCompleted: log.isCompleted,
+                        isSlip: log.isSlip
+                    ))
+                }
+            }
+        }
+
+        await syncUserPreferences()
+        LocalJSONStore.save(modelContext: modelContext)
+        lastSyncDate = .now
     }
 
     // MARK: - Sync Daily Stats
@@ -266,7 +587,7 @@ final class SupabaseSyncService: @unchecked Sendable {
         guard let client else { return }
         try await ensureUser()
 
-        guard let userID = try await currentUserID() else { return }
+        guard let userID = await currentUserID() else { return }
 
         isSyncing = true
         defer { isSyncing = false }
@@ -297,7 +618,7 @@ final class SupabaseSyncService: @unchecked Sendable {
         guard let client else { return [] }
         try await ensureUser()
 
-        guard let userID = try await currentUserID() else { return [] }
+        guard let userID = await currentUserID() else { return [] }
 
         isSyncing = true
         defer { isSyncing = false }
@@ -305,7 +626,6 @@ final class SupabaseSyncService: @unchecked Sendable {
         let (startDate, endDate) = Self.dateRange(for: timeframe)
         let uid = userID.uuidString
 
-        // Find connected friend IDs via friend_connections.
         struct ConnectionRow: Decodable, Sendable {
             let user_id_a: UUID
             let user_id_b: UUID
@@ -324,8 +644,8 @@ final class SupabaseSyncService: @unchecked Sendable {
             .value
 
         var friendIDs: [UUID] = []
-        for c in connectionsA { friendIDs.append(c.user_id_b) }
-        for c in connectionsB { friendIDs.append(c.user_id_a) }
+        for c in connectionsA { if !friendIDs.contains(c.user_id_b) { friendIDs.append(c.user_id_b) } }
+        for c in connectionsB { if !friendIDs.contains(c.user_id_a) { friendIDs.append(c.user_id_a) } }
 
         guard !friendIDs.isEmpty else {
             friends = []
@@ -334,7 +654,6 @@ final class SupabaseSyncService: @unchecked Sendable {
 
         let friendIDStrings = friendIDs.map(\.uuidString)
 
-        // Fetch daily_stats for friends in the date range.
         struct StatsRow: Decodable, Sendable {
             let user_id: UUID
             let completed_count: Int
@@ -351,7 +670,6 @@ final class SupabaseSyncService: @unchecked Sendable {
             .execute()
             .value
 
-        // Fetch profiles for friends.
         struct ProfileRow: Decodable, Sendable {
             let id: UUID
             let display_name: String
@@ -365,7 +683,6 @@ final class SupabaseSyncService: @unchecked Sendable {
 
         let profileMap = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0.display_name) })
 
-        // Aggregate stats per friend.
         var aggregated: [UUID: (totalCompleted: Int, totalScheduled: Int, maxStreak: Int)] = [:]
         for s in stats {
             var agg = aggregated[s.user_id] ?? (0, 0, 0)
@@ -402,9 +719,8 @@ final class SupabaseSyncService: @unchecked Sendable {
         guard let client else { return }
         try await ensureUser()
 
-        guard let userID = try await currentUserID() else { return }
+        guard let userID = await currentUserID() else { return }
 
-        // Look up the friend's profile by code.
         struct ProfileLookup: Decodable, Sendable {
             let id: UUID
         }
@@ -425,7 +741,6 @@ final class SupabaseSyncService: @unchecked Sendable {
             throw SyncError.cannotAddSelf
         }
 
-        // Canonical ordering: smaller UUID string first.
         let (a, b) = userID.uuidString < friendID.uuidString ? (userID, friendID) : (friendID, userID)
 
         let payload = FriendConnectionRowPayload(
@@ -452,11 +767,23 @@ final class SupabaseSyncService: @unchecked Sendable {
         }
     }
 
-    // MARK: - Demo Data
-
-    static let demoFriends: [FriendStats] = []
-
     // MARK: - Helpers
+
+    private static func reminderDate(hour: Int?, minute: Int?) -> Date? {
+        guard let hour, let minute else { return nil }
+        var components = DateComponents()
+        components.hour = hour
+        components.minute = minute
+        return Calendar.current.date(from: components)
+    }
+
+    private static func parseScheduleDays(_ value: String) -> [Int] {
+        let parsed = value
+            .split(separator: ",")
+            .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            .sorted()
+        return parsed.count == 7 ? [] : parsed
+    }
 
     private static func initials(from name: String) -> String {
         let parts = name.split(separator: " ")

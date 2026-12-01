@@ -42,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -50,26 +49,21 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.habittracker.app.data.Habit
 import com.habittracker.app.data.HabitDao
 import com.habittracker.app.data.HabitType
-import com.habittracker.app.theme.CardBrush
+import com.habittracker.app.domain.StreakCalculator
 import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
-import com.habittracker.app.theme.CobaltEnamelBrush
 import com.habittracker.app.theme.CobaltLabel
 import com.habittracker.app.theme.Hairline
 import com.habittracker.app.theme.MutedText
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
-import com.habittracker.app.theme.ReverseBevel
 import com.habittracker.app.theme.SecondaryText
-import com.habittracker.app.theme.TopLightBevel
-import com.habittracker.app.theme.WellBrush
-import com.habittracker.app.ui.components.HairlineDivider
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 
 @Composable
 fun CalendarScreen(
@@ -84,6 +78,7 @@ fun CalendarScreen(
     var scopeFilter by remember { mutableStateOf("Overall") }
 
     val habits by habitDao.getActiveHabits().collectAsState(initial = emptyList())
+    val allLogs by habitDao.getAllLogs().collectAsState(initial = emptyList())
     val monthFormatter = remember { DateTimeFormatter.ofPattern("MM/yyyy") }
     val dayNames = listOf("M", "T", "W", "T", "F", "S", "S")
 
@@ -91,16 +86,75 @@ fun CalendarScreen(
     val firstDayOfMonth = currentMonth.atDay(1)
     val leadingEmptyDays = (firstDayOfMonth.dayOfWeek.value + 6) % 7 // Monday = 0
 
-    val filteredHabits = habits.filter { habit ->
-        if (selectedHabitId != null) {
-            habit.id == selectedHabitId
-        } else {
-            when (scopeFilter) {
-                "Build Only" -> habit.habitType == HabitType.BUILD
-                "Quit Only" -> habit.habitType == HabitType.QUIT
-                else -> true
+    val filteredHabits = remember(habits, selectedHabitId, scopeFilter) {
+        habits.filter { habit ->
+            if (selectedHabitId != null) {
+                habit.id == selectedHabitId
+            } else {
+                when (scopeFilter) {
+                    "Build Only" -> habit.habitType == HabitType.BUILD
+                    "Quit Only" -> habit.habitType == HabitType.QUIT
+                    else -> true
+                }
             }
         }
+    }
+
+    val logsByHabit = remember(allLogs) { allLogs.groupBy { it.habitId } }
+    val completedKeys = remember(allLogs) {
+        allLogs.filter { it.isCompleted }.map { it.habitId to it.dateString }.toSet()
+    }
+
+    fun completionRateForDate(date: LocalDate): Double {
+        val weekday = date.dayOfWeek.value % 7
+        val scheduled = filteredHabits.filter { it.isScheduledOn(weekday) }
+        if (scheduled.isEmpty()) return 0.0
+        val dateStr = date.toString()
+        val done = scheduled.count { (it.id to dateStr) in completedKeys }
+        return done.toDouble() / scheduled.size
+    }
+
+    val stats = remember(filteredHabits, allLogs, currentMonth) {
+        var totalScheduled = 0
+        var totalDone = 0
+        var perfectDays = 0
+
+        for (dayNum in 1..daysInMonth) {
+            val date = currentMonth.atDay(dayNum)
+            val weekday = date.dayOfWeek.value % 7
+            val scheduled = filteredHabits.filter { it.isScheduledOn(weekday) }
+            if (scheduled.isNotEmpty()) {
+                totalScheduled += scheduled.size
+                val dateStr = date.toString()
+                val done = scheduled.count { (it.id to dateStr) in completedKeys }
+                totalDone += done
+                if (done == scheduled.size) perfectDays++
+            }
+        }
+
+        val monthlyRate = if (totalScheduled > 0) totalDone.toDouble() / totalScheduled else 0.0
+        val filteredIds = filteredHabits.map { it.id }.toSet()
+        val relevantLogs = allLogs.filter { it.habitId in filteredIds }
+        val overallDone = relevantLogs.count { it.isCompleted }
+        val overallRate = if (relevantLogs.isEmpty()) monthlyRate else overallDone.toDouble() / relevantLogs.size
+        val bestStreak = filteredHabits.maxOfOrNull { h ->
+            StreakCalculator.calculateStreak(h, LocalDate.now(), logsByHabit[h.id].orEmpty())
+        } ?: 0
+        val dailyAverage = totalDone.toDouble() / maxOf(1, daysInMonth)
+
+        CalendarComputedStats(
+            monthlyRate = monthlyRate,
+            overallRate = overallRate,
+            bestStreak = bestStreak,
+            perfectDays = perfectDays,
+            habitsDone = totalDone,
+            dailyAverage = dailyAverage
+        )
+    }
+
+    val selectedDateString = selectedDay.toString()
+    val completedHabitsForSelectedDay = remember(filteredHabits, completedKeys, selectedDateString) {
+        filteredHabits.filter { (it.id to selectedDateString) in completedKeys }
     }
 
     Column(
@@ -116,7 +170,6 @@ fun CalendarScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left Filter Icon Button
             Box(
                 modifier = Modifier
                     .size(36.dp)
@@ -142,7 +195,6 @@ fun CalendarScreen(
                 }
             }
 
-            // Center Dropdown
             Box {
                 Row(
                     modifier = Modifier
@@ -164,7 +216,6 @@ fun CalendarScreen(
                 }
             }
 
-            // Right Add Button
             Box(
                 modifier = Modifier
                     .size(36.dp)
@@ -295,6 +346,9 @@ fun CalendarScreen(
                             val date = currentMonth.atDay(dayNum)
                             val isSel = selectedDay == date
                             val isToday = date == LocalDate.now()
+                            val rate = completionRateForDate(date)
+                            val isDone = rate >= 0.001
+                            val isPerfect = rate >= 0.999
 
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -304,6 +358,18 @@ fun CalendarScreen(
                                     modifier = Modifier
                                         .size(32.dp)
                                         .clip(CircleShape)
+                                        .then(
+                                            if (isDone) {
+                                                val fillColor = if (isPerfect) {
+                                                    CobaltBlue
+                                                } else {
+                                                    CobaltBlue.copy(alpha = (0.20f + rate.toFloat() * 0.6f).coerceIn(0.2f, 0.85f))
+                                                }
+                                                Modifier.background(fillColor)
+                                            } else {
+                                                Modifier.background(PageGround)
+                                            }
+                                        )
                                         .then(
                                             when {
                                                 isSel -> Modifier.border(2.dp, CobaltBlue, CircleShape)
@@ -317,7 +383,11 @@ fun CalendarScreen(
                                         text = "$dayNum",
                                         fontSize = 13.sp,
                                         fontFamily = FontFamily.Monospace,
-                                        color = PrimaryText
+                                        color = when {
+                                            isPerfect || rate >= 0.6 -> CobaltLabel
+                                            isDone -> CobaltBlue
+                                            else -> PrimaryText
+                                        }
                                     )
                                 }
                                 if (isToday) {
@@ -340,6 +410,7 @@ fun CalendarScreen(
         Spacer(modifier = Modifier.height(14.dp))
 
         // Stats Summary Card
+        val displayedRate = (if (isShowingOverallRate) stats.overallRate else stats.monthlyRate).toFloat().coerceIn(0f, 1f)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -348,7 +419,6 @@ fun CalendarScreen(
                 .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Circular Progress Ring
             Box(
                 modifier = Modifier.size(110.dp),
                 contentAlignment = Alignment.Center
@@ -361,7 +431,7 @@ fun CalendarScreen(
                     drawArc(
                         color = CobaltBlue,
                         startAngle = -90f,
-                        sweepAngle = 0.84f * 360f,
+                        sweepAngle = displayedRate * 360f,
                         useCenter = false,
                         style = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round)
                     )
@@ -376,7 +446,7 @@ fun CalendarScreen(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = if (isShowingOverallRate) "82%" else "84%",
+                            text = "${(displayedRate * 100).roundToInt()}%",
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
@@ -393,7 +463,6 @@ fun CalendarScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // ⇄ Toggle Button
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
@@ -414,15 +483,14 @@ fun CalendarScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 2x2 KPI Grid
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiCard(modifier = Modifier.weight(1f), title = "Best Streaks", value = "14 Day")
-                KpiCard(modifier = Modifier.weight(1f), title = "Perfect Days", value = "8 Day")
+                KpiCard(modifier = Modifier.weight(1f), title = "Best Streaks", value = "${stats.bestStreak} Day")
+                KpiCard(modifier = Modifier.weight(1f), title = "Perfect Days", value = "${stats.perfectDays} Day")
             }
             Spacer(modifier = Modifier.height(10.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiCard(modifier = Modifier.weight(1f), title = "Habits Done", value = "42")
-                KpiCard(modifier = Modifier.weight(1f), title = "Daily Average", value = "4.2")
+                KpiCard(modifier = Modifier.weight(1f), title = "Habits Done", value = "${stats.habitsDone}")
+                KpiCard(modifier = Modifier.weight(1f), title = "Daily Average", value = String.format("%.1f", stats.dailyAverage))
             }
         }
 
@@ -442,17 +510,58 @@ fun CalendarScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Done Today", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = PrimaryText)
-                Text("More >", fontSize = 12.sp, color = MutedText)
+                Text("${completedHabitsForSelectedDay.size} completed", fontSize = 12.sp, color = MutedText)
             }
             Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "${selectedDay.month.name.take(3)} ${selectedDay.dayOfMonth}: All habits on track",
-                fontSize = 13.sp,
-                color = CobaltBlue
-            )
+            if (completedHabitsForSelectedDay.isEmpty()) {
+                Text(
+                    text = "No habits data for this date",
+                    fontSize = 13.sp,
+                    color = MutedText
+                )
+            } else {
+                completedHabitsForSelectedDay.forEach { habit ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(PageGround),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Star, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(12.dp))
+                        }
+                        Spacer(modifier = Modifier.size(10.dp))
+                        Text(habit.title, fontSize = 14.sp, color = PrimaryText, modifier = Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(CobaltBlue),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, tint = CobaltLabel, modifier = Modifier.size(11.dp))
+                        }
+                    }
+                }
+            }
         }
     }
 }
+
+private data class CalendarComputedStats(
+    val monthlyRate: Double,
+    val overallRate: Double,
+    val bestStreak: Int,
+    val perfectDays: Int,
+    val habitsDone: Int,
+    val dailyAverage: Double
+)
 
 @Composable
 private fun KpiCard(modifier: Modifier = Modifier, title: String, value: String) {

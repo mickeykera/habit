@@ -1,0 +1,277 @@
+package com.habittracker.app.data
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.util.UUID
+
+/**
+ * Persistent on-device JSON storage (`habit_tracker_data.json`).
+ * Automatically keeps habits, logs, moods, preferences, and profile saved on the phone as JSON.
+ */
+object LocalJsonStore {
+    const val FILE_NAME = "habit_tracker_data.json"
+    private const val PREFS_NAME = "habit_tracker_prefs"
+
+    fun internalFile(context: Context): File =
+        File(context.applicationContext.filesDir, FILE_NAME)
+
+    fun externalFile(context: Context): File? =
+        context.applicationContext.getExternalFilesDir(null)?.let { File(it, FILE_NAME) }
+
+    suspend fun save(context: Context, habitDao: HabitDao) = withContext(Dispatchers.IO) {
+        val habits = habitDao.getAllHabits()
+        val allLogs = mutableListOf<HabitLog>()
+        for (h in habits) {
+            allLogs.addAll(habitDao.getLogsForHabit(h.id))
+        }
+        val json = buildBackupJson(context.applicationContext, habits, allLogs).toString(2)
+        writeAtomically(internalFile(context), json)
+        externalFile(context)?.let { ext ->
+            try {
+                writeAtomically(ext, json)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    suspend fun exportJsonString(context: Context, habitDao: HabitDao): String = withContext(Dispatchers.IO) {
+        save(context, habitDao)
+        val file = internalFile(context)
+        if (file.exists()) file.readText() else "{}"
+    }
+
+    suspend fun restoreIfNeeded(context: Context, habitDao: HabitDao): Boolean = withContext(Dispatchers.IO) {
+        if (habitDao.getAllHabits().isNotEmpty()) return@withContext false
+        val file = internalFile(context).takeIf { it.exists() }
+            ?: externalFile(context)?.takeIf { it.exists() }
+            ?: return@withContext false
+
+        val text = try {
+            file.readText()
+        } catch (_: Exception) {
+            return@withContext false
+        }
+        importJson(context, habitDao, text, restorePreferences = true) > 0
+    }
+
+    suspend fun importJson(
+        context: Context,
+        habitDao: HabitDao,
+        jsonText: String,
+        restorePreferences: Boolean = false
+    ): Int = withContext(Dispatchers.IO) {
+        val trimmed = jsonText.trim()
+        if (trimmed.isEmpty()) return@withContext 0
+
+        val habitsArray: JSONArray
+        if (trimmed.startsWith("{")) {
+            val root = JSONObject(trimmed)
+            if (restorePreferences) {
+                val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val editor = prefs.edit()
+                root.optJSONObject("profile")?.let { prof ->
+                    val name = prof.optString("displayName", "")
+                    if (name.isNotBlank()) editor.putString("display_name", name)
+                    val code = prof.optString("friendCode", "")
+                    if (code.isNotBlank()) editor.putString("friend_code", code)
+                }
+                root.optJSONObject("preferences")?.let { prefObj ->
+                    editor.putString("week_start_day", prefObj.optString("weekStartDay", "Monday"))
+                    editor.putString("default_habit_type", prefObj.optString("defaultHabitType", "build"))
+                    if (prefObj.has("hapticsEnabled")) {
+                        editor.putBoolean("haptics_enabled", prefObj.optBoolean("hapticsEnabled", true))
+                    }
+                    if (prefObj.has("dailyReminderEnabled")) {
+                        editor.putBoolean("daily_reminder_enabled", prefObj.optBoolean("dailyReminderEnabled", false))
+                    }
+                    if (prefObj.has("dailyReminderHour")) {
+                        editor.putInt("daily_reminder_hour", prefObj.optInt("dailyReminderHour", 9))
+                    }
+                    if (prefObj.has("dailyReminderMinute")) {
+                        editor.putInt("daily_reminder_minute", prefObj.optInt("dailyReminderMinute", 0))
+                    }
+                }
+                root.optJSONObject("moods")?.let { moodsObj ->
+                    val keys = moodsObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = moodsObj.optString(k, "")
+                        if (v.isNotBlank()) {
+                            editor.putString("mood_$k", v)
+                        }
+                    }
+                }
+                editor.apply()
+            }
+            habitsArray = root.optJSONArray("habits") ?: JSONArray()
+        } else if (trimmed.startsWith("[")) {
+            habitsArray = JSONArray(trimmed)
+        } else {
+            return@withContext 0
+        }
+
+        var importedCount = 0
+        for (i in 0 until habitsArray.length()) {
+            val obj = habitsArray.optJSONObject(i) ?: continue
+            val title = obj.optString("title", "").trim()
+            if (title.isEmpty()) continue
+            val id = obj.optString("id", "").takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+            val type = obj.optString("type", HabitType.BUILD.value)
+
+            val scheduleDaysList = mutableListOf<Int>()
+            val schedArr = obj.optJSONArray("scheduleDays")
+            if (schedArr != null) {
+                for (j in 0 until schedArr.length()) {
+                    scheduleDaysList.add(schedArr.optInt(j))
+                }
+            }
+            val scheduleDaysStr = scheduleDaysList.distinct().sorted().joinToString(",")
+            val reminderHour = if (obj.has("reminderHour") && !obj.isNull("reminderHour")) obj.optInt("reminderHour") else null
+            val reminderMinute = if (obj.has("reminderMinute") && !obj.isNull("reminderMinute")) obj.optInt("reminderMinute") else null
+            val isArchived = obj.optBoolean("isArchived", false)
+            val sortOrder = obj.optInt("sortOrder", i)
+            val createdAtMillis = obj.optString("createdAt", "").takeIf { it.isNotBlank() }?.let {
+                try { Instant.parse(it).toEpochMilli() } catch (_: Exception) { null }
+            } ?: System.currentTimeMillis()
+
+            val habit = Habit(
+                id = id,
+                title = title,
+                type = type,
+                scheduleDays = scheduleDaysStr,
+                reminderHour = reminderHour,
+                reminderMinute = reminderMinute,
+                isArchived = isArchived,
+                createdAt = createdAtMillis,
+                sortOrder = sortOrder
+            )
+
+            val existingHabit = habitDao.getHabitById(id)
+            if (existingHabit != null) {
+                habitDao.updateHabit(habit)
+            } else {
+                habitDao.insertHabit(habit)
+            }
+            importedCount++
+
+            val logsArr = obj.optJSONArray("logs")
+            if (logsArr != null) {
+                for (j in 0 until logsArr.length()) {
+                    val logObj = logsArr.optJSONObject(j) ?: continue
+                    val rawDate = logObj.optString("date", "").trim()
+                    if (rawDate.isEmpty()) continue
+                    val normalizedDate = rawDate.take(10)
+                    val existingLog = habitDao.getLog(id, normalizedDate)
+                    val logId = existingLog?.id
+                        ?: logObj.optString("id", "").takeIf { it.isNotBlank() }
+                        ?: UUID.randomUUID().toString()
+                    habitDao.insertOrUpdateLog(
+                        HabitLog(
+                            id = logId,
+                            habitId = id,
+                            dateString = normalizedDate,
+                            isCompleted = logObj.optBoolean("isCompleted", false),
+                            isSlip = logObj.optBoolean("isSlip", false)
+                        )
+                    )
+                }
+            }
+        }
+
+        save(context, habitDao)
+        importedCount
+    }
+
+    suspend fun clear(context: Context, habitDao: HabitDao) = withContext(Dispatchers.IO) {
+        try {
+            internalFile(context).delete()
+            externalFile(context)?.delete()
+        } catch (_: Exception) {
+        }
+        save(context, habitDao)
+    }
+
+    private fun buildBackupJson(
+        context: Context,
+        habits: List<Habit>,
+        allLogs: List<HabitLog>
+    ): JSONObject {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val logsGrouped = allLogs.groupBy { it.habitId }
+
+        val profileObj = JSONObject().apply {
+            put("displayName", prefs.getString("display_name", "Habit Tracker") ?: "Habit Tracker")
+            put("friendCode", prefs.getString("friend_code", "") ?: "")
+        }
+
+        val preferencesObj = JSONObject().apply {
+            put("weekStartDay", prefs.getString("week_start_day", "Monday") ?: "Monday")
+            put("defaultHabitType", prefs.getString("default_habit_type", "build") ?: "build")
+            put("hapticsEnabled", prefs.getBoolean("haptics_enabled", true))
+            put("dailyReminderEnabled", prefs.getBoolean("daily_reminder_enabled", false))
+            put("dailyReminderHour", prefs.getInt("daily_reminder_hour", 9))
+            put("dailyReminderMinute", prefs.getInt("daily_reminder_minute", 0))
+        }
+
+        val moodsObj = JSONObject()
+        for ((key, value) in prefs.all) {
+            if (key.startsWith("mood_") && value is String) {
+                moodsObj.put(key.removePrefix("mood_"), value)
+            }
+        }
+
+        val habitsArr = JSONArray()
+        for (habit in habits) {
+            val habitObj = JSONObject().apply {
+                put("id", habit.id)
+                put("title", habit.title)
+                put("type", habit.type)
+                put("scheduleDays", JSONArray(habit.getScheduleDayList()))
+                if (habit.reminderHour != null) put("reminderHour", habit.reminderHour) else put("reminderHour", JSONObject.NULL)
+                if (habit.reminderMinute != null) put("reminderMinute", habit.reminderMinute) else put("reminderMinute", JSONObject.NULL)
+                put("isArchived", habit.isArchived)
+                put("createdAt", DateTimeFormatter.ISO_INSTANT.format(Instant.ofEpochMilli(habit.createdAt)))
+                put("sortOrder", habit.sortOrder)
+
+                val logArr = JSONArray()
+                logsGrouped[habit.id].orEmpty()
+                    .sortedBy { it.dateString }
+                    .forEach { log ->
+                        logArr.put(JSONObject().apply {
+                            put("id", log.id)
+                            put("date", log.dateString)
+                            put("isCompleted", log.isCompleted)
+                            put("isSlip", log.isSlip)
+                        })
+                    }
+                put("logs", logArr)
+            }
+            habitsArr.put(habitObj)
+        }
+
+        return JSONObject().apply {
+            put("version", 1)
+            put("updatedAt", DateTimeFormatter.ISO_INSTANT.format(Instant.now()))
+            put("profile", profileObj)
+            put("preferences", preferencesObj)
+            put("moods", moodsObj)
+            put("habits", habitsArr)
+        }
+    }
+
+    private fun writeAtomically(target: File, contents: String) {
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeText(contents, Charsets.UTF_8)
+        if (!tmp.renameTo(target)) {
+            target.writeText(contents, Charsets.UTF_8)
+            tmp.delete()
+        }
+    }
+}
