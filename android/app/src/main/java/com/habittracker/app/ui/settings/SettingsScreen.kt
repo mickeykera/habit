@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -76,6 +77,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.habittracker.app.data.Habit
 import com.habittracker.app.data.HabitDao
 import com.habittracker.app.data.LocalJsonStore
+import com.habittracker.app.monetization.AdManager
+import com.habittracker.app.monetization.SubscriptionManager
 import com.habittracker.app.notifications.ReminderScheduler
 import com.habittracker.app.service.SupabaseSyncService
 import com.habittracker.app.ui.today.AddHabitDialog
@@ -104,10 +107,17 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     habitDao: HabitDao,
     syncService: SupabaseSyncService,
+    subscriptionManager: SubscriptionManager? = null,
+    adManager: AdManager? = null,
+    onOpenPaywall: () -> Unit = {},
     onSignOut: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isSubscribed by (subscriptionManager?.isSubscribed?.collectAsState()
+        ?: remember { mutableStateOf(false) })
+    val adFreeCredits by (adManager?.adFreeHabitCredits?.collectAsState()
+        ?: remember { mutableIntStateOf(0) })
 
     var showAuthDialog by remember { mutableStateOf(false) }
     var isAuthenticated by remember { mutableStateOf(syncService.isAuthenticated) }
@@ -493,6 +503,20 @@ fun SettingsScreen(
                     .clip(RoundedCornerShape(8.dp))
                     .background(CardSurface)
             ) {
+                SettingsChevronRow(
+                    title = "HabitTracker Pro",
+                    subtitle = if (isSubscribed) {
+                        "Active · Ad-Free"
+                    } else if (adFreeCredits > 0) {
+                        "Remove Ads · $adFreeCredits passes"
+                    } else {
+                        "Remove Ads"
+                    },
+                    icon = Icons.Default.WorkspacePremium
+                ) {
+                    onOpenPaywall()
+                }
+                HairlineDivider(modifier = Modifier.padding(horizontal = 14.dp))
                 SettingsChevronRow(title = "Habit Manager", subtitle = "${allHabits.size} habits", icon = Icons.Default.Tune) {
                     showHabitManagerDialog = true
                 }

@@ -98,4 +98,8 @@ dependencies {
 
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // Google Mobile Ads (AdMob) & Google Play Billing
+    implementation("com.google.android.gms:play-services-ads:24.9.0")
+    implementation("com.android.billingclient:billing-ktx:7.1.1")
 }

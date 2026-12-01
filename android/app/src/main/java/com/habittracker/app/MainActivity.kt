@@ -31,6 +31,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +50,11 @@ import androidx.compose.ui.unit.sp
 import com.habittracker.app.data.AppDatabase
 import com.habittracker.app.data.Habit
 import com.habittracker.app.data.LocalJsonStore
+import com.habittracker.app.monetization.AdManager
+import com.habittracker.app.monetization.BannerAdBar
+import com.habittracker.app.monetization.HabitAdGateDialog
+import com.habittracker.app.monetization.SubscriptionManager
+import com.habittracker.app.monetization.SubscriptionPaywallDialog
 import com.habittracker.app.notifications.ReminderScheduler
 import com.habittracker.app.service.SupabaseSyncService
 import com.habittracker.app.theme.CardBrush
@@ -88,12 +94,16 @@ class MainActivity : ComponentActivity() {
         val database = AppDatabase.getInstance(this)
         val habitDao = database.habitDao()
         val syncService = SupabaseSyncService(this)
+        val adManager = AdManager(this)
+        val subscriptionManager = SubscriptionManager(this, syncService)
 
         setContent {
             HabitTrackerTheme {
                 MainScreen(
                     habitDao = habitDao,
-                    syncService = syncService
+                    syncService = syncService,
+                    adManager = adManager,
+                    subscriptionManager = subscriptionManager
                 )
             }
         }
@@ -106,18 +116,35 @@ data class NavItem(val label: String, val icon: ImageVector)
 fun MainScreen(
     habitDao: com.habittracker.app.data.HabitDao,
     syncService: SupabaseSyncService,
+    adManager: AdManager,
+    subscriptionManager: SubscriptionManager,
     onSignOut: () -> Unit = {}
 ) {
     var selectedIndex by remember { mutableIntStateOf(0) }
     var showAddHabitDialog by remember { mutableStateOf(false) }
+    var pendingNewHabit by remember { mutableStateOf<Habit?>(null) }
+    var showPaywallDialog by remember { mutableStateOf(false) }
+    val isSubscribed by subscriptionManager.isSubscribed.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+
+    fun commitNewHabit(newHabit: Habit) {
+        scope.launch {
+            habitDao.insertHabit(newHabit)
+            ReminderScheduler.scheduleHabitReminder(context, newHabit)
+            LocalJsonStore.save(context, habitDao)
+            if (syncService.isConfigured) {
+                syncService.syncHabit(newHabit)
+            }
+        }
+    }
 
     LaunchedEffect(syncService.isAuthenticated, syncService.isConfigured) {
         LocalJsonStore.restoreIfNeeded(context, habitDao)
         if (syncService.isConfigured && syncService.isAuthenticated) {
             syncService.syncWithLocalDb(habitDao)
         }
+        subscriptionManager.connectAndRefresh()
         LocalJsonStore.save(context, habitDao)
         ReminderScheduler.rescheduleAll(context, habitDao)
     }
@@ -131,66 +158,83 @@ fun MainScreen(
     )
 
     Scaffold(
+        topBar = {
+            if (!isSubscribed) {
+                BannerAdBar(
+                    isSubscribed = false,
+                    onUpgradeClick = { showPaywallDialog = true }
+                )
+            }
+        },
         bottomBar = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 12.dp)
-                    .clip(CircleShape)
-                    .background(CardSurface)
-                    .border(1.dp, Hairline, CircleShape)
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceAround,
-                    verticalAlignment = Alignment.CenterVertically
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 10.dp)
+                        .clip(CircleShape)
+                        .background(CardSurface)
+                        .border(1.dp, Hairline, CircleShape)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
-                    navItems.forEachIndexed { index, item ->
-                        val isSelected = selectedIndex == index
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        navItems.forEachIndexed { index, item ->
+                            val isSelected = selectedIndex == index
 
-                        if (index == 0 && selectedIndex == 0) {
-                            // Smart + shortcut on Tab 1: Solid Royal Blue circular button
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(CobaltBlue)
-                                    .clickable { showAddHabitDialog = true },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = "Add Habit",
-                                    tint = CobaltLabel,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .height(38.dp)
-                                    .clip(CircleShape)
-                                    .then(
-                                        if (isSelected) {
-                                            Modifier.background(CobaltBlue.copy(alpha = 0.12f))
-                                        } else {
-                                            Modifier
-                                        }
+                            if (index == 0 && selectedIndex == 0) {
+                                // Smart + shortcut on Tab 1: Solid Royal Blue circular button
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(CobaltBlue)
+                                        .clickable { showAddHabitDialog = true },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = "Add Habit",
+                                        tint = CobaltLabel,
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    .clickable { selectedIndex = index }
-                                    .padding(horizontal = 14.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = item.icon,
-                                    contentDescription = item.label,
-                                    tint = if (isSelected) CobaltBlue else SecondaryText,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .height(38.dp)
+                                        .clip(CircleShape)
+                                        .then(
+                                            if (isSelected) {
+                                                Modifier.background(CobaltBlue.copy(alpha = 0.12f))
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .clickable { selectedIndex = index }
+                                        .padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = item.icon,
+                                        contentDescription = item.label,
+                                        tint = if (isSelected) CobaltBlue else SecondaryText,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
+                }
+
+                if (!isSubscribed) {
+                    BannerAdBar(
+                        isSubscribed = false,
+                        onUpgradeClick = { showPaywallDialog = true }
+                    )
                 }
             }
         },
@@ -211,7 +255,14 @@ fun MainScreen(
                     1 -> CalendarScreen(habitDao, onOpenAdd = { showAddHabitDialog = true })
                     2 -> FriendsScreen(syncService, habitDao)
                     3 -> ReportScreen(habitDao)
-                    4 -> SettingsScreen(habitDao, syncService, onSignOut = onSignOut)
+                    4 -> SettingsScreen(
+                        habitDao = habitDao,
+                        syncService = syncService,
+                        subscriptionManager = subscriptionManager,
+                        adManager = adManager,
+                        onOpenPaywall = { showPaywallDialog = true },
+                        onSignOut = onSignOut
+                    )
                 }
             }
         }
@@ -220,23 +271,48 @@ fun MainScreen(
             AddHabitDialog(
                 onDismiss = { showAddHabitDialog = false },
                 onSave = { title, type, days, rHour, rMin ->
-                    scope.launch {
-                        val newHabit = Habit(
-                            title = title,
-                            type = type.value,
-                            scheduleDays = days.joinToString(","),
-                            reminderHour = rHour,
-                            reminderMinute = rMin
-                        )
-                        habitDao.insertHabit(newHabit)
-                        ReminderScheduler.scheduleHabitReminder(context, newHabit)
-                        LocalJsonStore.save(context, habitDao)
-                        if (syncService.isConfigured) {
-                            syncService.syncHabit(newHabit)
-                        }
-                    }
+                    val newHabit = Habit(
+                        title = title,
+                        type = type.value,
+                        scheduleDays = days.joinToString(","),
+                        reminderHour = rHour,
+                        reminderMinute = rMin
+                    )
                     showAddHabitDialog = false
+                    if (isSubscribed || adManager.consumeHabitCreditIfAvailable()) {
+                        commitNewHabit(newHabit)
+                    } else {
+                        pendingNewHabit = newHabit
+                    }
                 }
+            )
+        }
+
+        pendingNewHabit?.let { habitToUnlock ->
+            HabitAdGateDialog(
+                adManager = adManager,
+                onUnlockSingleHabit = {
+                    pendingNewHabit = null
+                    commitNewHabit(habitToUnlock)
+                },
+                onUnlockThreeHabits = {
+                    pendingNewHabit = null
+                    commitNewHabit(habitToUnlock)
+                },
+                onOpenSubscription = {
+                    pendingNewHabit = null
+                    showPaywallDialog = true
+                },
+                onDismiss = {
+                    pendingNewHabit = null
+                }
+            )
+        }
+
+        if (showPaywallDialog) {
+            SubscriptionPaywallDialog(
+                subscriptionManager = subscriptionManager,
+                onDismiss = { showPaywallDialog = false }
             )
         }
     }

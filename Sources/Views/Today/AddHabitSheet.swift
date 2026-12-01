@@ -5,6 +5,8 @@ struct AddHabitSheet: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(SupabaseSyncService.self) private var syncService
+    @Environment(AdManager.self) private var adManager
+    @Environment(SubscriptionManager.self) private var subscriptionManager
 
     let existingHabit: Habit?
 
@@ -20,6 +22,8 @@ struct AddHabitSheet: View {
         return Calendar.current.date(from: components) ?? .now
     }()
     @State private var showDeleteConfirmation: Bool = false
+    @State private var showAdGate: Bool = false
+    @State private var showPaywall: Bool = false
 
     private let weekdayLabels = ["S", "M", "T", "W", "T", "F", "S"]
 
@@ -214,12 +218,45 @@ struct AddHabitSheet: View {
                     }
                 }
             }
+            .sheet(isPresented: $showAdGate) {
+                HabitAdGateSheet(
+                    onUnlockSingleHabit: {
+                        showAdGate = false
+                        commitSave()
+                    },
+                    onUnlockThreeHabits: {
+                        showAdGate = false
+                        commitSave()
+                    },
+                    onOpenSubscription: {
+                        showAdGate = false
+                        showPaywall = true
+                    },
+                    onCancel: {
+                        showAdGate = false
+                    }
+                )
+            }
+            .sheet(isPresented: $showPaywall) {
+                SubscriptionPaywallSheet()
+            }
         }
     }
 
     // MARK: - Actions
 
     private func save() {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespaces)
+        guard !trimmedTitle.isEmpty else { return }
+
+        if isEditing || subscriptionManager.isSubscribed || adManager.consumeHabitCreditIfAvailable() {
+            commitSave()
+        } else {
+            showAdGate = true
+        }
+    }
+
+    private func commitSave() {
         let trimmedTitle = title.trimmingCharacters(in: .whitespaces)
         guard !trimmedTitle.isEmpty else { return }
 
@@ -317,4 +354,6 @@ struct AddHabitSheet: View {
 #Preview {
     AddHabitSheet()
         .environment(SupabaseSyncService())
+        .environment(AdManager())
+        .environment(SubscriptionManager())
 }

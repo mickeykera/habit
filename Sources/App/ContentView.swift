@@ -31,52 +31,70 @@ enum AppTab: Int, CaseIterable, Sendable {
 
 struct ContentView: View {
     @Environment(SupabaseSyncService.self) private var syncService
+    @Environment(SubscriptionManager.self) private var subscriptionManager
+    @Environment(AdManager.self) private var adManager
     @Environment(\.modelContext) private var modelContext
     @State private var selectedTab: AppTab = .today
     @State private var showAddHabitSheet = false
+    @State private var showPaywallSheet = false
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Color.pageGround
-                .ignoresSafeArea()
-
-            ZStack {
-                TodayView()
-                    .opacity(selectedTab == .today ? 1 : 0)
-                    .allowsHitTesting(selectedTab == .today)
-
-                CalendarView()
-                    .opacity(selectedTab == .calendar ? 1 : 0)
-                    .allowsHitTesting(selectedTab == .calendar)
-
-                FriendsView()
-                    .opacity(selectedTab == .friends ? 1 : 0)
-                    .allowsHitTesting(selectedTab == .friends)
-
-                ReportView()
-                    .opacity(selectedTab == .report ? 1 : 0)
-                    .allowsHitTesting(selectedTab == .report)
-
-                SettingsView()
-                    .opacity(selectedTab == .settings ? 1 : 0)
-                    .allowsHitTesting(selectedTab == .settings)
+        VStack(spacing: 0) {
+            BannerAdBar(isSubscribed: subscriptionManager.isSubscribed) {
+                showPaywallSheet = true
             }
-            .animation(.snappySpring, value: selectedTab)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Floating Pill Bottom Navigation Bar
-            floatingNavigationBar
-                .padding(.horizontal, 24)
-                .padding(.bottom, 12)
+            ZStack(alignment: .bottom) {
+                Color.pageGround
+                    .ignoresSafeArea()
+
+                ZStack {
+                    TodayView()
+                        .opacity(selectedTab == .today ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .today)
+
+                    CalendarView()
+                        .opacity(selectedTab == .calendar ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .calendar)
+
+                    FriendsView()
+                        .opacity(selectedTab == .friends ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .friends)
+
+                    ReportView()
+                        .opacity(selectedTab == .report ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .report)
+
+                    SettingsView()
+                        .opacity(selectedTab == .settings ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .settings)
+                }
+                .animation(.snappySpring, value: selectedTab)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                // Floating Pill Bottom Navigation Bar
+                floatingNavigationBar
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 12)
+            }
+
+            BannerAdBar(isSubscribed: subscriptionManager.isSubscribed) {
+                showPaywallSheet = true
+            }
         }
+        .background(Color.pageGround.ignoresSafeArea())
         .sheet(isPresented: $showAddHabitSheet) {
             AddHabitSheet()
+        }
+        .sheet(isPresented: $showPaywallSheet) {
+            SubscriptionPaywallSheet()
         }
         .task(id: syncService.isAuthenticated) {
             LocalJSONStore.restoreIfNeeded(modelContext: modelContext)
             if syncService.isAuthenticated {
                 await syncService.syncWithLocalStore(modelContext: modelContext)
             }
+            await subscriptionManager.refresh(syncService: syncService)
             LocalJSONStore.save(modelContext: modelContext)
             ReminderManager.rescheduleAll(modelContext: modelContext)
         }
@@ -145,4 +163,6 @@ struct ContentView: View {
     ContentView()
         .modelContainer(for: [Habit.self, HabitLog.self], inMemory: true)
         .environment(SupabaseSyncService())
+        .environment(AdManager())
+        .environment(SubscriptionManager())
 }

@@ -1,8 +1,9 @@
 package com.habittracker.app.config
 
 /**
- * Central application configuration for backend services.
- * When configured here, the app connects automatically for all users without manual input.
+ * Central application configuration for backend, ads, and subscription services.
+ * Defaults use Google Mobile Ads test unit IDs so builds work safely out of the box;
+ * replace with your production AdMob IDs (or inject via CI secrets) before store release.
  */
 object AppConfig {
     /**
@@ -17,4 +18,13 @@ object AppConfig {
 
     val isAutoSyncConfigured: Boolean
         get() = DEFAULT_SUPABASE_URL.isNotBlank() && DEFAULT_SUPABASE_ANON_KEY.isNotBlank()
+
+    // AdMob Ad Unit IDs (Android) — defaults to Google's official test IDs
+    const val ANDROID_BANNER_AD_UNIT_ID: String = "ca-app-pub-3940256099942544/6300978111"
+    const val ANDROID_INTERSTITIAL_AD_UNIT_ID: String = "ca-app-pub-3940256099942544/1033173712"
+    const val ANDROID_REWARDED_AD_UNIT_ID: String = "ca-app-pub-3940256099942544/5224354917"
+
+    // Google Play Billing Subscription Product IDs
+    const val PRO_MONTHLY_PRODUCT_ID: String = "habittracker_pro_monthly"
+    const val PRO_YEARLY_PRODUCT_ID: String = "habittracker_pro_yearly"
 }
