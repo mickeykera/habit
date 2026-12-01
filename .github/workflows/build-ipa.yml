@@ -113,10 +113,11 @@ jobs:
       - name: Make Gradle Wrapper Executable
         run: chmod +x android/gradlew
 
-      - name: Inject Supabase Config (if secrets provided)
+      - name: Inject Supabase & Firebase Config (if secrets provided)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_ANON_KEY" ]; then
             python3 - <<'EOF'
@@ -127,6 +128,9 @@ jobs:
           text = text.replace('DEFAULT_SUPABASE_ANON_KEY: String = ""', f'DEFAULT_SUPABASE_ANON_KEY: String = "{os.environ["SUPABASE_ANON_KEY"]}"')
           p.write_text(text)
           EOF
+          fi
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
           fi
 
       - name: Build APK with Gradle
