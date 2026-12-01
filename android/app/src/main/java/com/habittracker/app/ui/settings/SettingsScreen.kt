@@ -28,7 +28,6 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
@@ -60,9 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -99,7 +96,6 @@ fun SettingsScreen(
     onSignOut: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
     var showAuthDialog by remember { mutableStateOf(false) }
@@ -263,33 +259,6 @@ fun SettingsScreen(
                                     fontSize = 12.sp,
                                     color = MutedText
                                 )
-                            }
-                            Text(
-                                text = "Friend Code: ${syncService.friendCode}",
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = MutedText
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.weight(1f))
-
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color.White)
-                                .border(1.dp, Hairline, CircleShape)
-                                .clickable {
-                                    clipboardManager.setText(AnnotatedString(syncService.friendCode))
-                                    Toast.makeText(context, "Copied friend code", Toast.LENGTH_SHORT).show()
-                                }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(12.dp))
-                                Spacer(modifier = Modifier.size(4.dp))
-                                Text("Copy", fontSize = 12.sp, color = CobaltBlue, fontWeight = FontWeight.Medium)
                             }
                         }
                     }
@@ -540,7 +509,7 @@ fun SettingsScreen(
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Built with native Kotlin, Room database, and automatic Supabase cloud sync. Only anonymized aggregate completion counts are shared with friends.",
+                    text = "Built with native Kotlin, Room database, local JSON backup, and automatic Supabase cloud sync when signed in.",
                     fontSize = 12.sp,
                     color = MutedText,
                     lineHeight = 18.sp
