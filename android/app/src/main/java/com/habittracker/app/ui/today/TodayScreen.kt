@@ -38,14 +38,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.habittracker.app.analytics.FirebaseAnalyticsHelper
 import com.habittracker.app.data.Habit
 import com.habittracker.app.data.HabitDao
 import com.habittracker.app.data.HabitLog
 import com.habittracker.app.data.HabitType
+import com.habittracker.app.data.LocalJsonStore
 import com.habittracker.app.domain.StreakCalculator
 import com.habittracker.app.theme.CardBrush
 import com.habittracker.app.theme.CardSurface
@@ -77,14 +80,21 @@ fun TodayScreen(
     syncService: com.habittracker.app.service.SupabaseSyncService? = null,
     onOpenAdd: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selectedDate by remember { mutableStateOf(LocalDate.now()) }
     var selectedFilter by remember { mutableStateOf(TodayFilter.ALL) }
     var showFilterMenu by remember { mutableStateOf(false) }
 
     val activeHabits by habitDao.getActiveHabits().collectAsState(initial = emptyList())
+    val allLogs by habitDao.getAllLogs().collectAsState(initial = emptyList())
     val selectedDateString = selectedDate.toString()
-    val dailyLogs by habitDao.getLogsForDate(selectedDateString).collectAsState(initial = emptyList())
+    val dailyLogs = remember(allLogs, selectedDateString) {
+        allLogs.filter { it.dateString == selectedDateString }
+    }
+    val logsByHabit = remember(allLogs) {
+        allLogs.groupBy { it.habitId }
+    }
 
     val zeroBasedWeekday = selectedDate.dayOfWeek.value % 7
     val scheduledHabits = activeHabits.filter { habit ->
@@ -99,6 +109,44 @@ fun TodayScreen(
 
     val completedCount = scheduledHabits.count { habit ->
         dailyLogs.any { it.habitId == habit.id && it.isCompleted }
+    }
+
+    fun toggleHabitCompletion(habit: Habit, log: HabitLog?, isDone: Boolean) {
+        scope.launch {
+            val willComplete = !isDone
+            val newLog = HabitLog(
+                id = log?.id ?: java.util.UUID.randomUUID().toString(),
+                habitId = habit.id,
+                dateString = selectedDateString,
+                isCompleted = willComplete,
+                isSlip = false
+            )
+            habitDao.insertOrUpdateLog(newLog)
+            LocalJsonStore.save(context, habitDao)
+            if (willComplete) {
+                FirebaseAnalyticsHelper.logHabitCompleted(context, habit.habitType.name)
+            }
+
+            syncService?.let { service ->
+                if (service.isConfigured) {
+                    service.syncHabitLog(newLog)
+                    val newlyDone = if (willComplete) completedCount + 1 else maxOf(0, completedCount - 1)
+                    val sched = maxOf(1, scheduledHabits.size)
+                    val updatedHabitLogs = logsByHabit[habit.id].orEmpty()
+                        .filterNot { it.dateString == selectedDateString } + newLog
+                    val maxStreak = activeHabits.maxOfOrNull { h ->
+                        val hLogs = if (h.id == habit.id) updatedHabitLogs else logsByHabit[h.id].orEmpty()
+                        StreakCalculator.calculateStreak(h, selectedDate, hLogs)
+                    } ?: 0
+                    service.syncDailyStats(
+                        completedCount = newlyDone,
+                        scheduledCount = sched,
+                        completionRate = newlyDone.toDouble() / sched,
+                        activeStreak = maxStreak
+                    )
+                }
+            }
+        }
     }
 
     Column(
@@ -234,6 +282,8 @@ fun TodayScreen(
                 items(scheduledHabits, key = { it.id }) { habit ->
                     val log = dailyLogs.find { it.habitId == habit.id }
                     val isDone = log?.isCompleted == true
+                    val habitLogs = logsByHabit[habit.id].orEmpty()
+                    val streak = StreakCalculator.calculateStreak(habit, selectedDate, habitLogs)
 
                     Row(
                         modifier = Modifier
@@ -241,16 +291,7 @@ fun TodayScreen(
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (isDone) CobaltBlue.copy(alpha = 0.08f) else CardSurface)
                             .clickable {
-                                scope.launch {
-                                    val newLog = HabitLog(
-                                        id = log?.id ?: java.util.UUID.randomUUID().toString(),
-                                        habitId = habit.id,
-                                        dateString = selectedDateString,
-                                        isCompleted = !isDone,
-                                        isSlip = false
-                                    )
-                                    habitDao.insertOrUpdateLog(newLog)
-                                }
+                                toggleHabitCompletion(habit, log, isDone)
                             }
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -318,7 +359,7 @@ fun TodayScreen(
                         // Right: Streak + Completion Circle
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = "1d",
+                                text = if (streak > 0) "${streak}d" else " ",
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = if (isDone) CobaltBlue else MutedText
@@ -328,30 +369,7 @@ fun TodayScreen(
                                 isCompleted = isDone,
                                 isQuit = habit.habitType == HabitType.QUIT,
                                 onClick = {
-                                    scope.launch {
-                                        val newLog = HabitLog(
-                                            id = log?.id ?: java.util.UUID.randomUUID().toString(),
-                                            habitId = habit.id,
-                                            dateString = selectedDateString,
-                                            isCompleted = !isDone,
-                                            isSlip = false
-                                        )
-                                        habitDao.insertOrUpdateLog(newLog)
-
-                                        // Auto-save to Supabase in background
-                                        syncService?.let { service ->
-                                            if (service.isConfigured) {
-                                                val newlyDone = if (!isDone) completedCount + 1 else maxOf(0, completedCount - 1)
-                                                val sched = maxOf(1, scheduledHabits.size)
-                                                service.syncDailyStats(
-                                                    completedCount = newlyDone,
-                                                    scheduledCount = sched,
-                                                    completionRate = newlyDone.toDouble() / sched,
-                                                    activeStreak = 1
-                                                )
-                                            }
-                                        }
-                                    }
+                                    toggleHabitCompletion(habit, log, isDone)
                                 }
                             )
                         }

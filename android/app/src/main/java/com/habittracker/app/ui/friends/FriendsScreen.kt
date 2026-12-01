@@ -30,14 +30,16 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -47,35 +49,76 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.habittracker.app.data.HabitDao
+import com.habittracker.app.service.FriendStats
 import com.habittracker.app.service.SupabaseSyncService
-import com.habittracker.app.theme.BronzeMedalBrush
-import com.habittracker.app.theme.CardBrush
 import com.habittracker.app.theme.CardSurface
-import com.habittracker.app.theme.CharcoalBrush
 import com.habittracker.app.theme.CobaltBlue
-import com.habittracker.app.theme.CobaltEnamelBrush
 import com.habittracker.app.theme.CobaltLabel
-import com.habittracker.app.theme.GoldMedalBrush
 import com.habittracker.app.theme.Hairline
 import com.habittracker.app.theme.InverseSurface
 import com.habittracker.app.theme.InverseText
 import com.habittracker.app.theme.MutedText
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
-import com.habittracker.app.theme.ReverseBevel
 import com.habittracker.app.theme.SecondaryText
-import com.habittracker.app.theme.SilverMedalBrush
-import com.habittracker.app.theme.TopLightBevel
-import com.habittracker.app.theme.WellBrush
+import kotlinx.coroutines.launch
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
+import kotlin.math.roundToInt
 
 @Composable
-fun FriendsScreen(syncService: SupabaseSyncService) {
+fun FriendsScreen(
+    syncService: SupabaseSyncService,
+    habitDao: HabitDao? = null
+) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     var timeframe by remember { mutableStateOf("This Week") }
     var showAddDialog by remember { mutableStateOf(false) }
     var friendCodeInput by remember { mutableStateOf("") }
-    val friends = remember { syncService.getFriends() } // Empty by default: zero seed data!
+    var friends by remember { mutableStateOf<List<FriendStats>>(emptyList()) }
+    var isAdding by remember { mutableStateOf(false) }
+
+    val habits by (habitDao?.getActiveHabits()?.collectAsState(initial = emptyList())
+        ?: remember { mutableStateOf(emptyList()) })
+    val allLogs by (habitDao?.getAllLogs()?.collectAsState(initial = emptyList())
+        ?: remember { mutableStateOf(emptyList()) })
+
+    val myRate = remember(habits, allLogs, timeframe) {
+        val today = LocalDate.now()
+        val startDate = when (timeframe) {
+            "Today" -> today
+            "This Month" -> today.withDayOfMonth(1)
+            else -> today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        }
+        val completedKeys = allLogs.filter { it.isCompleted }.map { it.habitId to it.dateString }.toSet()
+        var scheduledCount = 0
+        var completedCount = 0
+        var d = startDate
+        while (!d.isAfter(today)) {
+            val weekday = d.dayOfWeek.value % 7
+            val scheduled = habits.filter { it.isScheduledOn(weekday) }
+            scheduledCount += scheduled.size
+            val dateStr = d.toString()
+            completedCount += scheduled.count { (it.id to dateStr) in completedKeys }
+            d = d.plusDays(1)
+        }
+        if (scheduledCount > 0) completedCount.toDouble() / scheduledCount else 0.0
+    }
+    val myRank = remember(friends, myRate) {
+        friends.count { it.completionRate > myRate } + 1
+    }
+
+    LaunchedEffect(timeframe, syncService.isAuthenticated, syncService.isConfigured) {
+        if (syncService.isConfigured) {
+            syncService.fetchFriends(timeframe).onSuccess { friends = it }
+        } else {
+            friends = emptyList()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -89,7 +132,7 @@ fun FriendsScreen(syncService: SupabaseSyncService) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(modifier = Modifier.size(36.dp)) // Spacer to center title
+            Box(modifier = Modifier.size(36.dp))
 
             Text(
                 text = "Friends",
@@ -129,7 +172,15 @@ fun FriendsScreen(syncService: SupabaseSyncService) {
                     .background(CobaltBlue),
                 contentAlignment = Alignment.Center
             ) {
-                Text("ME", color = CobaltLabel, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                val initials = syncService.displayName
+                    .trim()
+                    .split(Regex("\\s+"))
+                    .filter { it.isNotEmpty() }
+                    .let { parts ->
+                        if (parts.size >= 2) "${parts[0].first()}${parts[1].first()}".uppercase()
+                        else syncService.displayName.take(2).uppercase().ifBlank { "ME" }
+                    }
+                Text(initials, color = CobaltLabel, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             }
 
             Column(modifier = Modifier.padding(start = 12.dp)) {
@@ -160,7 +211,7 @@ fun FriendsScreen(syncService: SupabaseSyncService) {
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "100%",
+                    text = "${(myRate * 100).roundToInt()}%",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,
@@ -174,7 +225,7 @@ fun FriendsScreen(syncService: SupabaseSyncService) {
                             .background(CobaltBlue)
                     )
                     Spacer(modifier = Modifier.size(4.dp))
-                    Text("Rank #1", fontSize = 11.sp, color = SecondaryText)
+                    Text("Rank #$myRank", fontSize = 11.sp, color = SecondaryText)
                 }
             }
         }
@@ -198,11 +249,7 @@ fun FriendsScreen(syncService: SupabaseSyncService) {
                         .weight(1f)
                         .clip(CircleShape)
                         .then(
-                            if (isSel) {
-                                Modifier.background(CobaltBlue)
-                            } else {
-                                Modifier
-                            }
+                            if (isSel) Modifier.background(CobaltBlue) else Modifier
                         )
                         .clickable { timeframe = tf }
                         .padding(vertical = 7.dp),
@@ -220,7 +267,6 @@ fun FriendsScreen(syncService: SupabaseSyncService) {
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Friends List or Clean Empty State
         if (friends.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -281,7 +327,7 @@ fun FriendsScreen(syncService: SupabaseSyncService) {
                     .clip(RoundedCornerShape(8.dp))
                     .background(CardSurface)
             ) {
-                itemsIndexed(friends) { index, friend ->
+                itemsIndexed(friends, key = { _, f -> f.id }) { index, friend ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -319,7 +365,7 @@ fun FriendsScreen(syncService: SupabaseSyncService) {
                         }
                         Spacer(modifier = Modifier.weight(1f))
                         Text(
-                            text = "${(friend.completionRate * 100).toInt()}%",
+                            text = "${(friend.completionRate * 100).roundToInt()}%",
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
@@ -350,14 +396,25 @@ fun FriendsScreen(syncService: SupabaseSyncService) {
             confirmButton = {
                 Button(
                     onClick = {
-                        Toast.makeText(context, "Added friend code $friendCodeInput", Toast.LENGTH_SHORT).show()
-                        showAddDialog = false
+                        isAdding = true
+                        scope.launch {
+                            val result = syncService.addFriend(friendCodeInput)
+                            isAdding = false
+                            result.onSuccess {
+                                friendCodeInput = ""
+                                showAddDialog = false
+                                syncService.fetchFriends(timeframe).onSuccess { friends = it }
+                                Toast.makeText(context, "Friend added", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "Could not add friend", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
                     shape = CircleShape,
-                    enabled = friendCodeInput.length == 6
+                    enabled = !isAdding && friendCodeInput.trim().length == 6
                 ) {
-                    Text("Add", color = CobaltLabel)
+                    Text(if (isAdding) "Adding..." else "Add", color = CobaltLabel)
                 }
             },
             dismissButton = {

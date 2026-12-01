@@ -4,6 +4,9 @@ import SwiftData
 struct FriendsView: View {
     @Environment(SupabaseSyncService.self) private var syncService
     @Environment(\.modelContext) private var modelContext
+    @Query(filter: #Predicate<Habit> { !$0.isArchived },
+           sort: \Habit.sortOrder)
+    private var habits: [Habit]
     @State private var timeframe: Timeframe = .thisWeek
     @State private var friendCodeInput = ""
     @State private var showAddFriend = false
@@ -53,10 +56,6 @@ struct FriendsView: View {
 
             ScrollView {
                 VStack(spacing: 20) {
-                    if !syncService.isConfigured {
-                        unconfiguredBanner
-                    }
-
                     // User Card
                     userCard
 
@@ -84,7 +83,7 @@ struct FriendsView: View {
         } message: {
             Text(errorMessage ?? "Something went wrong.")
         }
-        .task {
+        .task(id: timeframe) {
             await refreshFriends()
         }
     }
@@ -134,26 +133,6 @@ struct FriendsView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
-    // MARK: - Unconfigured Banner
-    private var unconfiguredBanner: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "info.circle.fill")
-                    .foregroundStyle(Color.cobaltBlue)
-                Text("Friends sync not configured")
-                    .font(.hostGrotesk(.semibold, size: 14))
-                    .foregroundStyle(Color.primaryText)
-            }
-            Text("Add your Supabase credentials in Settings to enable cloud sync and compete with friends.")
-                .font(.hostGrotesk(.regular, size: 13))
-                .foregroundStyle(Color.secondaryText)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.cardSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-    }
-
     // MARK: - User Card
     private var userCard: some View {
         HStack(spacing: 14) {
@@ -193,12 +172,13 @@ struct FriendsView: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 3) {
-                Text("100%")
+                let myRate = userCompletionRate
+                Text("\(Int(round(myRate * 100)))%")
                     .font(.hostGrotesk(.bold, size: 20))
                     .foregroundStyle(Color.cobaltBlue)
                     .monospacedDigit()
 
-                Text("Rank #1")
+                Text("Rank #\(userRank(myRate: myRate))")
                     .font(.hostGrotesk(.semibold, size: 12))
                     .foregroundStyle(Color.secondaryText)
             }
@@ -404,11 +384,49 @@ struct FriendsView: View {
                 try await syncService.addFriend(code: code)
                 friendCodeInput = ""
                 showAddFriend = false
+                await refreshFriends()
             } catch {
                 errorMessage = error.localizedDescription
                 showError = true
             }
         }
+    }
+
+    private var userCompletionRate: Double {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let startDate: Date
+        switch timeframe {
+        case .today:
+            startDate = today
+        case .thisWeek:
+            startDate = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today
+        case .thisMonth:
+            startDate = calendar.dateInterval(of: .month, for: today)?.start ?? today
+        }
+
+        var scheduledCount = 0
+        var completedCount = 0
+        var date = startDate
+        while date <= today {
+            let weekday = calendar.component(.weekday, from: date)
+            let scheduled = habits.filter { $0.isScheduled(on: weekday) }
+            scheduledCount += scheduled.count
+            for habit in scheduled {
+                if habit.logs.contains(where: { calendar.isDate($0.date, inSameDayAs: date) && $0.isCompleted }) {
+                    completedCount += 1
+                }
+            }
+            guard let next = calendar.date(byAdding: .day, value: 1, to: date) else { break }
+            date = next
+        }
+
+        guard scheduledCount > 0 else { return 0 }
+        return Double(completedCount) / Double(scheduledCount)
+    }
+
+    private func userRank(myRate: Double) -> Int {
+        displayFriends.filter { $0.completionRate > myRate }.count + 1
     }
 
     private func refreshFriends() async {

@@ -1,6 +1,10 @@
 package com.habittracker.app.ui.settings
 
+import android.content.Context
+import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -20,9 +25,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PersonAdd
@@ -30,6 +37,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -39,6 +47,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,7 +70,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.habittracker.app.data.HabitDao
+import com.habittracker.app.data.LocalJsonStore
 import com.habittracker.app.service.SupabaseSyncService
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
 import com.habittracker.app.ui.auth.AuthScreen
 import com.habittracker.app.theme.CardBrush
 import com.habittracker.app.theme.CardSurface
@@ -91,14 +104,51 @@ fun SettingsScreen(
 
     var showAuthDialog by remember { mutableStateOf(false) }
     var isAuthenticated by remember { mutableStateOf(syncService.isAuthenticated) }
-    var showSupabaseDialog by remember { mutableStateOf(false) }
     var showPreferencesDialog by remember { mutableStateOf(false) }
+    var showHabitManagerDialog by remember { mutableStateOf(false) }
+    var showDataBackupDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
     var showNameDialog by remember { mutableStateOf(false) }
     var newDisplayName by remember { mutableStateOf(syncService.displayName) }
 
-    var isSyncing by remember { mutableStateOf(false) }
-    val moods = remember { mutableStateMapOf<Int, String>() }
+    val prefs = remember { context.getSharedPreferences("habit_tracker_prefs", Context.MODE_PRIVATE) }
+    var hapticsEnabled by remember { mutableStateOf(prefs.getBoolean("haptics_enabled", true)) }
+    val weekStartKey = remember {
+        LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString()
+    }
+    val allHabits by habitDao.getAllHabitsFlow().collectAsState(initial = emptyList())
+    val allLogs by habitDao.getAllLogs().collectAsState(initial = emptyList())
+
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val text = try {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                } catch (_: Exception) {
+                    null
+                }
+                if (text != null) {
+                    val count = LocalJsonStore.importJson(context, habitDao, text)
+                    if (syncService.isConfigured) {
+                        syncService.syncWithLocalDb(habitDao)
+                    }
+                    Toast.makeText(context, "Imported $count habits", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Could not read JSON file", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val moods = remember {
+        mutableStateMapOf<Int, String>().apply {
+            for (i in 0..6) {
+                prefs.getString("mood_${weekStartKey}_$i", null)?.let { put(i, it) }
+            }
+        }
+    }
     val moodList = listOf("😊", "🙂", "😐", "😔", "😴")
     val dayLabels = listOf("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
 
@@ -379,12 +429,26 @@ fun SettingsScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.clickable {
                                 val currentIdx = moodList.indexOf(currentMood)
-                                if (currentIdx == -1) {
-                                    moods[i] = moodList[0]
+                                val nextMood: String? = if (currentIdx == -1) {
+                                    moodList[0]
                                 } else if (currentIdx + 1 < moodList.size) {
-                                    moods[i] = moodList[currentIdx + 1]
+                                    moodList[currentIdx + 1]
+                                } else {
+                                    null
+                                }
+                                if (nextMood != null) {
+                                    moods[i] = nextMood
+                                    prefs.edit().putString("mood_${weekStartKey}_$i", nextMood).apply()
                                 } else {
                                     moods.remove(i)
+                                    prefs.edit().remove("mood_${weekStartKey}_$i").apply()
+                                }
+                                val moodDate = LocalDate.parse(weekStartKey).plusDays(i.toLong()).toString()
+                                scope.launch {
+                                    LocalJsonStore.save(context, habitDao)
+                                    if (syncService.isConfigured) {
+                                        syncService.syncMood(moodDate, nextMood)
+                                    }
                                 }
                             }
                         ) {
@@ -426,20 +490,20 @@ fun SettingsScreen(
                     .clip(RoundedCornerShape(8.dp))
                     .background(CardSurface)
             ) {
-                SettingsChevronRow(title = "Habit Manager", subtitle = "Manage & archive", icon = Icons.Default.Tune) {
-                    Toast.makeText(context, "Habit Manager", Toast.LENGTH_SHORT).show()
+                SettingsChevronRow(title = "Habit Manager", subtitle = "${allHabits.size} habits", icon = Icons.Default.Tune) {
+                    showHabitManagerDialog = true
                 }
                 HairlineDivider(modifier = Modifier.padding(horizontal = 14.dp))
-                SettingsChevronRow(title = "Preferences", subtitle = "Monday start · Haptics", icon = Icons.Default.Settings) {
+                SettingsChevronRow(
+                    title = "Preferences",
+                    subtitle = if (hapticsEnabled) "Monday start · Haptics" else "Monday start",
+                    icon = Icons.Default.Settings
+                ) {
                     showPreferencesDialog = true
                 }
                 HairlineDivider(modifier = Modifier.padding(horizontal = 14.dp))
-                SettingsChevronRow(title = "Friends Sync (Supabase)", subtitle = if (syncService.isConfigured) "Connected" else "Offline", icon = Icons.Default.Sync) {
-                    showSupabaseDialog = true
-                }
-                HairlineDivider(modifier = Modifier.padding(horizontal = 14.dp))
-                SettingsChevronRow(title = "Data & Backup", subtitle = "Export / Reset", icon = Icons.Default.Storage) {
-                    showResetDialog = true
+                SettingsChevronRow(title = "Data & Backup", subtitle = "JSON / CSV / Reset", icon = Icons.Default.Storage) {
+                    showDataBackupDialog = true
                 }
 
                 if (isAuthenticated) {
@@ -476,7 +540,7 @@ fun SettingsScreen(
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "100% On-Device & Private. Built with native Kotlin, Room database, and zero-cost cloud sync. Habit names, notes, and metadata never leave your local device.",
+                    text = "Built with native Kotlin, Room database, and automatic Supabase cloud sync. Only anonymized aggregate completion counts are shared with friends.",
                     fontSize = 12.sp,
                     color = MutedText,
                     lineHeight = 18.sp
@@ -501,7 +565,11 @@ fun SettingsScreen(
                 Button(
                     onClick = {
                         if (newDisplayName.isNotBlank()) {
-                            syncService.displayName = newDisplayName.trim()
+                            val trimmed = newDisplayName.trim()
+                            scope.launch {
+                                syncService.updateDisplayName(trimmed)
+                                LocalJsonStore.save(context, habitDao)
+                            }
                         }
                         showNameDialog = false
                     },
@@ -525,8 +593,29 @@ fun SettingsScreen(
             title = { Text("Preferences", fontWeight = FontWeight.SemiBold) },
             text = {
                 Column {
-                    Text("Haptic Feedback", fontSize = 14.sp, color = PrimaryText)
-                    Text("Enabled for tap and swipe actions.", fontSize = 12.sp, color = MutedText)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Haptic Feedback", fontSize = 14.sp, color = PrimaryText)
+                            Text("Tap and completion feedback.", fontSize = 12.sp, color = MutedText)
+                        }
+                        Switch(
+                            checked = hapticsEnabled,
+                            onCheckedChange = { enabled ->
+                                hapticsEnabled = enabled
+                                prefs.edit().putBoolean("haptics_enabled", enabled).apply()
+                                scope.launch {
+                                    LocalJsonStore.save(context, habitDao)
+                                    if (syncService.isConfigured) {
+                                        syncService.syncPreferences()
+                                    }
+                                }
+                            }
+                        )
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
                     Text("Week Start Day", fontSize = 14.sp, color = PrimaryText)
                     Text("Monday (ISO 8601)", fontSize = 12.sp, color = MutedText)
@@ -544,58 +633,209 @@ fun SettingsScreen(
         )
     }
 
-    if (showSupabaseDialog) {
-        var url by remember { mutableStateOf(syncService.supabaseUrl) }
-        var key by remember { mutableStateOf(syncService.supabaseAnonKey) }
-
+    if (showHabitManagerDialog) {
+        val activeHabits = allHabits.filter { !it.isArchived }
+        val archivedHabits = allHabits.filter { it.isArchived }
         AlertDialog(
-            onDismissRequest = { showSupabaseDialog = false },
-            title = { Text("Supabase Configuration", fontWeight = FontWeight.SemiBold) },
+            onDismissRequest = { showHabitManagerDialog = false },
+            title = { Text("Habit Manager", fontWeight = FontWeight.SemiBold) },
             text = {
-                Column {
-                    OutlinedTextField(
-                        value = url,
-                        onValueChange = { url = it },
-                        label = { Text("Supabase URL") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = key,
-                        onValueChange = { key = it },
-                        label = { Text("Anon Key") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = if (syncService.isConfigured) "● Automatic Cloud Sync: Active" else "○ Cloud Not Configured",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (syncService.isConfigured) CobaltBlue else MutedText
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "All habit completions save automatically to Supabase.",
-                        fontSize = 11.sp,
-                        color = MutedText
-                    )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    if (allHabits.isEmpty()) {
+                        Text("No habits created yet.", fontSize = 13.sp, color = MutedText)
+                    }
+                    if (activeHabits.isNotEmpty()) {
+                        Text("ACTIVE", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MutedText)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        activeHabits.forEach { habit ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(habit.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = PrimaryText)
+                                    Text(habit.habitType.displayName, fontSize = 11.sp, color = MutedText)
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.Archive,
+                                    contentDescription = "Archive",
+                                    tint = MutedText,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clickable {
+                                            scope.launch {
+                                                val updated = habit.copy(isArchived = true)
+                                                habitDao.updateHabit(updated)
+                                                LocalJsonStore.save(context, habitDao)
+                                                if (syncService.isConfigured) syncService.syncHabit(updated)
+                                            }
+                                        }
+                                )
+                                Spacer(modifier = Modifier.size(12.dp))
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Delete",
+                                    tint = Color.Red,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clickable {
+                                            scope.launch {
+                                                habitDao.deleteHabit(habit)
+                                                LocalJsonStore.save(context, habitDao)
+                                                if (syncService.isConfigured) syncService.deleteHabit(habit.id)
+                                            }
+                                        }
+                                )
+                            }
+                        }
+                    }
+                    if (archivedHabits.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text("ARCHIVED", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MutedText)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        archivedHabits.forEach { habit ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(habit.title, fontSize = 14.sp, color = MutedText, modifier = Modifier.weight(1f))
+                                Icon(
+                                    imageVector = Icons.Default.Unarchive,
+                                    contentDescription = "Unarchive",
+                                    tint = CobaltBlue,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clickable {
+                                            scope.launch {
+                                                val updated = habit.copy(isArchived = false)
+                                                habitDao.updateHabit(updated)
+                                                LocalJsonStore.save(context, habitDao)
+                                                if (syncService.isConfigured) syncService.syncHabit(updated)
+                                            }
+                                        }
+                                )
+                                Spacer(modifier = Modifier.size(12.dp))
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Delete",
+                                    tint = Color.Red,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clickable {
+                                            scope.launch {
+                                                habitDao.deleteHabit(habit)
+                                                LocalJsonStore.save(context, habitDao)
+                                                if (syncService.isConfigured) syncService.deleteHabit(habit.id)
+                                            }
+                                        }
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
                 Button(
-                    onClick = {
-                        syncService.supabaseUrl = url.trim()
-                        syncService.supabaseAnonKey = key.trim()
-                        showSupabaseDialog = false
-                    },
+                    onClick = { showHabitManagerDialog = false },
                     colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
                     shape = CircleShape
                 ) {
-                    Text("Save", color = CobaltLabel)
+                    Text("Done", color = CobaltLabel)
+                }
+            }
+        )
+    }
+
+    if (showDataBackupDialog) {
+        AlertDialog(
+            onDismissRequest = { showDataBackupDialog = false },
+            title = { Text("Data & Backup", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Auto-saved on phone as ${LocalJsonStore.FILE_NAME}",
+                        fontSize = 12.sp,
+                        color = SecondaryText
+                    )
+                    Text(
+                        text = if (syncService.isConfigured) "Supabase Cloud: Connected" else "Supabase Cloud: Not Configured (set keys in AppConfig.kt)",
+                        fontSize = 12.sp,
+                        color = if (syncService.isConfigured) CobaltBlue else MutedText
+                    )
+
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                val jsonString = LocalJsonStore.exportJsonString(context, habitDao)
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/json"
+                                    putExtra(Intent.EXTRA_SUBJECT, LocalJsonStore.FILE_NAME)
+                                    putExtra(Intent.EXTRA_TEXT, jsonString)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Export JSON"))
+                                showDataBackupDialog = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Export Data as JSON", color = CobaltBlue, modifier = Modifier.fillMaxWidth())
+                    }
+
+                    TextButton(
+                        onClick = {
+                            showDataBackupDialog = false
+                            importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Import JSON Backup", color = CobaltBlue, modifier = Modifier.fillMaxWidth())
+                    }
+
+                    TextButton(
+                        onClick = {
+                            val sb = StringBuilder("Habit,Date,Completed,Slip\n")
+                            val logsGrouped = allLogs.groupBy { it.habitId }
+                            allHabits.forEach { habit ->
+                                val escaped = habit.title.replace("\"", "\"\"")
+                                logsGrouped[habit.id].orEmpty().forEach { log ->
+                                    sb.append("\"$escaped\",${log.dateString},${log.isCompleted},${log.isSlip}\n")
+                                }
+                            }
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/csv"
+                                putExtra(Intent.EXTRA_SUBJECT, "HabitTracker_Logs.csv")
+                                putExtra(Intent.EXTRA_TEXT, sb.toString())
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Export CSV"))
+                            showDataBackupDialog = false
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Export Logs as CSV", color = CobaltBlue, modifier = Modifier.fillMaxWidth())
+                    }
+
+                    TextButton(
+                        onClick = {
+                            showDataBackupDialog = false
+                            showResetDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Reset All Data", color = Color.Red, modifier = Modifier.fillMaxWidth())
+                    }
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { showSupabaseDialog = false }) {
+            confirmButton = {
+                TextButton(onClick = { showDataBackupDialog = false }) {
                     Text("Close", color = MutedText)
                 }
             }
@@ -613,6 +853,10 @@ fun SettingsScreen(
                         scope.launch {
                             habitDao.deleteAllLogs()
                             habitDao.deleteAllHabits()
+                            LocalJsonStore.clear(context, habitDao)
+                            if (syncService.isConfigured) {
+                                syncService.resetCloudData()
+                            }
                         }
                         showResetDialog = false
                         Toast.makeText(context, "All data reset", Toast.LENGTH_SHORT).show()
@@ -641,6 +885,11 @@ fun SettingsScreen(
                 onAuthSuccess = {
                     showAuthDialog = false
                     isAuthenticated = true
+                    scope.launch {
+                        if (syncService.isConfigured) {
+                            syncService.syncWithLocalDb(habitDao)
+                        }
+                    }
                 },
                 onDismiss = { showAuthDialog = false }
             )
