@@ -81,6 +81,8 @@ import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var subscriptionManagerRef: SubscriptionManager? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -96,6 +98,7 @@ class MainActivity : ComponentActivity() {
         val syncService = SupabaseSyncService(this)
         val adManager = AdManager(this)
         val subscriptionManager = SubscriptionManager(this, syncService)
+        subscriptionManagerRef = subscriptionManager
 
         setContent {
             HabitTrackerTheme {
@@ -107,6 +110,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        subscriptionManagerRef?.connectAndRefresh()
     }
 }
 
@@ -125,6 +133,7 @@ fun MainScreen(
     var pendingNewHabit by remember { mutableStateOf<Habit?>(null) }
     var showPaywallDialog by remember { mutableStateOf(false) }
     val isSubscribed by subscriptionManager.isSubscribed.collectAsState()
+    val isAuthState by syncService.isAuthenticatedFlow.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -139,9 +148,9 @@ fun MainScreen(
         }
     }
 
-    LaunchedEffect(syncService.isAuthenticated, syncService.isConfigured) {
+    LaunchedEffect(isAuthState, syncService.isConfigured) {
         LocalJsonStore.restoreIfNeeded(context, habitDao)
-        if (syncService.isConfigured && syncService.isAuthenticated) {
+        if (syncService.isConfigured && isAuthState) {
             syncService.syncWithLocalDb(habitDao)
         }
         subscriptionManager.connectAndRefresh()

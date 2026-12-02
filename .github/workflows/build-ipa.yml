@@ -42,6 +42,7 @@ jobs:
           ADMOB_IOS_BANNER_ID: ${{ secrets.ADMOB_IOS_BANNER_ID }}
           ADMOB_IOS_INTERSTITIAL_ID: ${{ secrets.ADMOB_IOS_INTERSTITIAL_ID }}
           ADMOB_IOS_REWARDED_ID: ${{ secrets.ADMOB_IOS_REWARDED_ID }}
+          PRO_VIP_EMAILS: ${{ secrets.PRO_VIP_EMAILS }}
         run: |
           python3 - <<'EOF'
           import os, pathlib
@@ -56,6 +57,10 @@ jobs:
               text = text.replace('ca-app-pub-3940256099942544/4411468910', os.environ["ADMOB_IOS_INTERSTITIAL_ID"])
           if os.environ.get("ADMOB_IOS_REWARDED_ID"):
               text = text.replace('ca-app-pub-3940256099942544/1712485313', os.environ["ADMOB_IOS_REWARDED_ID"])
+          vip_raw = os.environ.get("PRO_VIP_EMAILS", "").strip()
+          if vip_raw:
+              emails = [f'"{e.strip().lower()}"' for e in vip_raw.split(",") if e.strip()]
+              text = text.replace('complimentaryProEmails: [String] = []', f'complimentaryProEmails: [String] = [{", ".join(emails)}]')
           p.write_text(text)
           if os.environ.get("ADMOB_IOS_APP_ID"):
               plist = pathlib.Path("Sources/Info.plist")
@@ -134,6 +139,7 @@ jobs:
           ADMOB_ANDROID_BANNER_ID: ${{ secrets.ADMOB_ANDROID_BANNER_ID }}
           ADMOB_ANDROID_INTERSTITIAL_ID: ${{ secrets.ADMOB_ANDROID_INTERSTITIAL_ID }}
           ADMOB_ANDROID_REWARDED_ID: ${{ secrets.ADMOB_ANDROID_REWARDED_ID }}
+          PRO_VIP_EMAILS: ${{ secrets.PRO_VIP_EMAILS }}
         run: |
           python3 - <<'EOF'
           import os, pathlib
@@ -148,6 +154,10 @@ jobs:
               text = text.replace('ca-app-pub-3940256099942544/1033173712', os.environ["ADMOB_ANDROID_INTERSTITIAL_ID"])
           if os.environ.get("ADMOB_ANDROID_REWARDED_ID"):
               text = text.replace('ca-app-pub-3940256099942544/5224354917', os.environ["ADMOB_ANDROID_REWARDED_ID"])
+          vip_raw = os.environ.get("PRO_VIP_EMAILS", "").strip()
+          if vip_raw:
+              emails = [f'"{e.strip().lower()}"' for e in vip_raw.split(",") if e.strip()]
+              text = text.replace('COMPLIMENTARY_PRO_EMAILS: List<String> = emptyList()', f'COMPLIMENTARY_PRO_EMAILS: List<String> = listOf({", ".join(emails)})')
           p.write_text(text)
           if os.environ.get("ADMOB_ANDROID_APP_ID"):
               manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")

@@ -78,6 +78,7 @@ import com.habittracker.app.data.Habit
 import com.habittracker.app.data.HabitDao
 import com.habittracker.app.data.LocalJsonStore
 import com.habittracker.app.monetization.AdManager
+import com.habittracker.app.monetization.AdminProGrantsDialog
 import com.habittracker.app.monetization.SubscriptionManager
 import com.habittracker.app.notifications.ReminderScheduler
 import com.habittracker.app.service.SupabaseSyncService
@@ -120,7 +121,9 @@ fun SettingsScreen(
         ?: remember { mutableIntStateOf(0) })
 
     var showAuthDialog by remember { mutableStateOf(false) }
-    var isAuthenticated by remember { mutableStateOf(syncService.isAuthenticated) }
+    val isAuthenticated by syncService.isAuthenticatedFlow.collectAsState()
+    val isAdmin by syncService.isAdminFlow.collectAsState()
+    var showAdminGrantsDialog by remember { mutableStateOf(false) }
     var showPreferencesDialog by remember { mutableStateOf(false) }
     var showHabitManagerDialog by remember { mutableStateOf(false) }
     var showDataBackupDialog by remember { mutableStateOf(false) }
@@ -516,6 +519,16 @@ fun SettingsScreen(
                 ) {
                     onOpenPaywall()
                 }
+                if (isAuthenticated && isAdmin) {
+                    HairlineDivider(modifier = Modifier.padding(horizontal = 14.dp))
+                    SettingsChevronRow(
+                        title = "Admin · Grant Premium",
+                        subtitle = "Manage Pro emails",
+                        icon = Icons.Default.PersonAdd
+                    ) {
+                        showAdminGrantsDialog = true
+                    }
+                }
                 HairlineDivider(modifier = Modifier.padding(horizontal = 14.dp))
                 SettingsChevronRow(title = "Habit Manager", subtitle = "${allHabits.size} habits", icon = Icons.Default.Tune) {
                     showHabitManagerDialog = true
@@ -542,7 +555,7 @@ fun SettingsScreen(
                         icon = Icons.AutoMirrored.Filled.ExitToApp
                     ) {
                         syncService.signOut()
-                        isAuthenticated = false
+                        subscriptionManager?.connectAndRefresh()
                         onSignOut()
                     }
                 }
@@ -1016,7 +1029,7 @@ fun SettingsScreen(
                 syncService = syncService,
                 onAuthSuccess = {
                     showAuthDialog = false
-                    isAuthenticated = true
+                    subscriptionManager?.connectAndRefresh()
                     scope.launch {
                         if (syncService.isConfigured) {
                             syncService.syncWithLocalDb(habitDao)
@@ -1027,6 +1040,14 @@ fun SettingsScreen(
                 onDismiss = { showAuthDialog = false }
             )
         }
+    }
+
+    if (showAdminGrantsDialog) {
+        AdminProGrantsDialog(
+            syncService = syncService,
+            subscriptionManager = subscriptionManager,
+            onDismiss = { showAdminGrantsDialog = false }
+        )
     }
 
     editingHabit?.let { habitToEdit ->

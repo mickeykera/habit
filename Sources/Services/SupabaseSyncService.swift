@@ -82,12 +82,28 @@ struct CloudHabitLogDTO: Sendable {
     let isSlip: Bool
 }
 
+struct ProGrantRow: Decodable, Identifiable, Sendable {
+    var id: String { email }
+    let email: String
+    let expires_at: String?
+    let grant_admin: Bool?
+    let note: String?
+    let granted_at: String?
+}
+
 // MARK: - Supabase Data Payloads
 
 private struct ProfileRowPayload: Encodable, Sendable {
     let id: String
     let display_name: String
+    let email: String?
     let friend_code: String
+}
+
+private struct ProGrantUpsertPayload: Encodable, Sendable {
+    let email: String
+    let grant_admin: Bool
+    let note: String?
 }
 
 private struct DailyStatsRowPayload: Encodable, Sendable {
@@ -152,6 +168,8 @@ final class SupabaseSyncService {
     var isAuthenticated: Bool = false
     var hasCloudSession: Bool = false
     var isProRemote: Bool = false
+    var isAdmin: Bool = false
+    var proGrants: [ProGrantRow] = []
     var currentUserEmail: String?
     var lastSyncDate: Date?
     var displayName: String = "Habit Tracker"
@@ -189,6 +207,7 @@ final class SupabaseSyncService {
         }
         self.isAuthenticated = savedAuth
         self.isProRemote = UserDefaults.standard.bool(forKey: "is_pro_remote")
+        self.isAdmin = UserDefaults.standard.bool(forKey: "is_admin_remote")
 
         if let url = URL(string: supabaseURL), !supabaseURL.isEmpty, !supabaseAnonKey.isEmpty {
             self.client = SupabaseClient(supabaseURL: url, supabaseKey: supabaseAnonKey)
@@ -303,9 +322,14 @@ final class SupabaseSyncService {
         try? await client?.auth.signOut()
         self.isAuthenticated = false
         self.hasCloudSession = false
+        self.isProRemote = false
+        self.isAdmin = false
+        self.proGrants = []
         self.currentUserEmail = nil
         UserDefaults.standard.removeObject(forKey: "is_authenticated")
         UserDefaults.standard.removeObject(forKey: "currentUserEmail")
+        UserDefaults.standard.removeObject(forKey: "is_pro_remote")
+        UserDefaults.standard.removeObject(forKey: "is_admin_remote")
     }
 
     /// Retrieve the current email-authenticated user's ID, or nil if not signed in.
@@ -331,9 +355,13 @@ final class SupabaseSyncService {
             UserDefaults.standard.set(friendCode, forKey: "friendCode")
         }
 
+        let normalizedEmail = currentUserEmail?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
         let payload = ProfileRowPayload(
             id: userID.uuidString,
             display_name: displayName,
+            email: (normalizedEmail?.isEmpty == false) ? normalizedEmail : nil,
             friend_code: friendCode
         )
 
@@ -351,19 +379,99 @@ final class SupabaseSyncService {
         try? await Self.updateProfilePro(client: client, userID: userID.uuidString, payload: ProPatch(is_pro: isPro))
     }
 
-    /// Fetch the user's Pro subscription status from Supabase `profiles`.
+    /// Fetch the user's Pro & admin status from Supabase `profiles` and `pro_grants`.
     func fetchProStatus() async -> Bool {
-        guard let client, let userID = await currentUserID() else { return isProRemote }
+        let isVipEmail = AppConfig.isComplimentaryProEmail(currentUserEmail)
+        guard isAuthenticated else {
+            isProRemote = false
+            isAdmin = false
+            UserDefaults.standard.set(false, forKey: "is_pro_remote")
+            UserDefaults.standard.set(false, forKey: "is_admin_remote")
+            return false
+        }
+        guard let client, let userID = await currentUserID() else {
+            if isVipEmail {
+                isProRemote = true
+                UserDefaults.standard.set(true, forKey: "is_pro_remote")
+            }
+            return isProRemote
+        }
+
         struct ProRow: Decodable, Sendable {
             let is_pro: Bool?
+            let is_admin: Bool?
+            let pro_expires_at: String?
         }
+
+        var profilePro = false
+        var adminFlag = false
         if let rows: [ProRow] = try? await Self.selectRowsById(client: client, table: "profiles", id: userID.uuidString),
-           let pro = rows.first?.is_pro {
-            isProRemote = pro
-            UserDefaults.standard.set(pro, forKey: "is_pro_remote")
-            return pro
+           let row = rows.first {
+            adminFlag = row.is_admin ?? false
+            let activePro = (row.is_pro ?? false) && !Self.isExpiredTimestamp(row.pro_expires_at)
+            profilePro = adminFlag || activePro
         }
-        return isProRemote
+
+        var grantPro = false
+        if let email = currentUserEmail?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !email.isEmpty,
+           let grants = try? await Self.selectProGrantForEmail(client: client, email: email) {
+            if let activeGrant = grants.first(where: { !Self.isExpiredTimestamp($0.expires_at) || ($0.grant_admin ?? false) }) {
+                grantPro = true
+                if activeGrant.grant_admin == true {
+                    adminFlag = true
+                }
+            }
+        }
+
+        isAdmin = adminFlag
+        UserDefaults.standard.set(adminFlag, forKey: "is_admin_remote")
+
+        let resolved = profilePro || grantPro || isVipEmail
+        isProRemote = resolved
+        UserDefaults.standard.set(resolved, forKey: "is_pro_remote")
+        return resolved
+    }
+
+    /// Load all complimentary Pro grants (admin only).
+    func loadProGrants() async throws {
+        guard let client, isAuthenticated, isAdmin else { return }
+        let rows = try await Self.selectAllProGrants(client: client)
+        self.proGrants = rows
+    }
+
+    /// Grant complimentary lifetime Pro to an email address (admin only).
+    func grantPro(toEmail email: String, note: String? = nil) async throws {
+        guard let client, isAuthenticated, isAdmin else {
+            throw SyncError.adminRequired
+        }
+        let normalized = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty, normalized.contains("@") else {
+            throw SyncError.invalidEmail
+        }
+        let trimmedNote = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let payload = ProGrantUpsertPayload(
+            email: normalized,
+            grant_admin: false,
+            note: (trimmedNote?.isEmpty == false) ? trimmedNote : "Complimentary Pro"
+        )
+        try await Self.upsertRow(client: client, table: "pro_grants", payload: payload, onConflict: "email")
+        if normalized == currentUserEmail?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            isProRemote = true
+            UserDefaults.standard.set(true, forKey: "is_pro_remote")
+        }
+        try await loadProGrants()
+    }
+
+    /// Revoke complimentary Pro from an email address (admin only).
+    func revokePro(forEmail email: String) async throws {
+        guard let client, isAuthenticated, isAdmin else {
+            throw SyncError.adminRequired
+        }
+        let normalized = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return }
+        try await Self.deleteProGrant(client: client, email: normalized)
+        try await loadProGrants()
     }
 
     // MARK: - Automatic Cloud Database Sync (Habits & Logs)
@@ -681,6 +789,40 @@ final class SupabaseSyncService {
         return rows
     }
 
+    private nonisolated static func selectProGrantForEmail(
+        client: SupabaseClient,
+        email: String
+    ) async throws -> [ProGrantRow] {
+        let rows: [ProGrantRow] = try await client.from("pro_grants")
+            .select()
+            .eq("email", value: email)
+            .limit(1)
+            .execute()
+            .value
+        return rows
+    }
+
+    private nonisolated static func selectAllProGrants(
+        client: SupabaseClient
+    ) async throws -> [ProGrantRow] {
+        let rows: [ProGrantRow] = try await client.from("pro_grants")
+            .select()
+            .order("granted_at", ascending: false)
+            .execute()
+            .value
+        return rows
+    }
+
+    private nonisolated static func deleteProGrant(
+        client: SupabaseClient,
+        email: String
+    ) async throws {
+        _ = try await client.from("pro_grants")
+            .delete()
+            .eq("email", value: email)
+            .execute()
+    }
+
     private nonisolated static func deleteHabitRow(
         client: SupabaseClient,
         id: String,
@@ -827,16 +969,37 @@ final class SupabaseSyncService {
     enum SyncError: LocalizedError, Sendable {
         case friendNotFound
         case cannotAddSelf
+        case adminRequired
+        case invalidEmail
 
         var errorDescription: String? {
             switch self {
             case .friendNotFound: "No user found with that friend code."
             case .cannotAddSelf: "You can't add yourself as a friend."
+            case .adminRequired: "Only admin accounts can manage Pro grants."
+            case .invalidEmail: "Please enter a valid email address."
             }
         }
     }
 
     // MARK: - Helpers
+
+    private nonisolated static func isExpiredTimestamp(_ isoString: String?) -> Bool {
+        guard let isoString, !isoString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: isoString) {
+            return date <= Date()
+        }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        if let date = plain.date(from: isoString) {
+            return date <= Date()
+        }
+        return false
+    }
 
     private static func reminderDate(hour: Int?, minute: Int?) -> Date? {
         guard let hour, let minute else { return nil }

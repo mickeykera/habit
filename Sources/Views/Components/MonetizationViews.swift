@@ -399,16 +399,26 @@ struct SubscriptionPaywallSheet: View {
                     .foregroundStyle(Color.primaryText)
 
                 if subscriptionManager.isSubscribed {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(Color.green)
-                        Text("Your Pro subscription is active. All ads are disabled!")
-                            .font(.hostGrotesk(.medium, size: 14))
-                            .foregroundStyle(Color.primaryText)
+                    VStack(spacing: 12) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(Color.green)
+                            Text("Your Pro subscription is active. All ads are disabled!")
+                                .font(.hostGrotesk(.medium, size: 14))
+                                .foregroundStyle(Color.primaryText)
+                        }
+                        .padding(14)
+                        .background(Color.cardSurface)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                        Button("Refresh Account Status") {
+                            Task {
+                                await subscriptionManager.restorePurchases(syncService: syncService)
+                            }
+                        }
+                        .font(.hostGrotesk(.medium, size: 13))
+                        .foregroundStyle(Color.cobaltBlue)
                     }
-                    .padding(14)
-                    .background(Color.cardSurface)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
                 } else {
                     Text("Remove top & bottom ad banners and add unlimited habits with zero popup ads.")
                         .font(.hostGrotesk(.regular, size: 14))
@@ -483,6 +493,140 @@ struct SubscriptionPaywallSheet: View {
                         .foregroundStyle(Color.cobaltBlue)
                 }
             }
+        }
+    }
+}
+
+// MARK: - Admin Pro Grants Sheet
+
+struct AdminProGrantsSheet: View {
+    @Environment(SupabaseSyncService.self) private var syncService
+    @Environment(SubscriptionManager.self) private var subscriptionManager
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var emailInput: String = ""
+    @State private var noteInput: String = ""
+    @State private var isBusy: Bool = false
+    @State private var feedbackMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Grant Premium by Email") {
+                    TextField("Account email (name@example.com)", text: $emailInput)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.emailAddress)
+
+                    TextField("Note (optional, e.g. Friend / VIP)", text: $noteInput)
+
+                    Button {
+                        grant(email: emailInput)
+                    } label: {
+                        Text(isBusy ? "Updating..." : "Grant Lifetime Premium")
+                            .font(.hostGrotesk(.semibold, size: 15))
+                            .foregroundStyle(Color.cobaltBlue)
+                    }
+                    .disabled(isBusy || emailInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    if let myEmail = syncService.currentUserEmail, !myEmail.isEmpty {
+                        Button("Grant to My Current Account (\(myEmail))") {
+                            grant(email: myEmail)
+                        }
+                        .font(.hostGrotesk(.medium, size: 13))
+                        .foregroundStyle(Color.secondaryText)
+                        .disabled(isBusy)
+                    }
+                }
+
+                if let feedbackMessage {
+                    Section {
+                        Text(feedbackMessage)
+                            .font(.hostGrotesk(.regular, size: 13))
+                            .foregroundStyle(Color.cobaltBlue)
+                    }
+                }
+
+                Section("Complimentary Pro Accounts (\(syncService.proGrants.count))") {
+                    if syncService.proGrants.isEmpty {
+                        Text("No granted accounts yet.")
+                            .font(.hostGrotesk(.regular, size: 13))
+                            .foregroundStyle(Color.mutedText)
+                    } else {
+                        ForEach(syncService.proGrants) { grant in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(grant.email)
+                                        .font(.hostGrotesk(.medium, size: 14))
+                                        .foregroundStyle(Color.primaryText)
+                                    Text(grant.grant_admin == true ? "Admin · Lifetime Pro" : (grant.note ?? "Complimentary Pro"))
+                                        .font(.hostGrotesk(.regular, size: 12))
+                                        .foregroundStyle(Color.mutedText)
+                                }
+
+                                Spacer()
+
+                                if grant.grant_admin != true {
+                                    Button("Revoke", role: .destructive) {
+                                        revoke(email: grant.email)
+                                    }
+                                    .font(.hostGrotesk(.medium, size: 12))
+                                    .disabled(isBusy)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Grant Premium")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .foregroundStyle(Color.cobaltBlue)
+                }
+            }
+            .task {
+                do {
+                    try await syncService.loadProGrants()
+                } catch {
+                    feedbackMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func grant(email: String) {
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        isBusy = true
+        feedbackMessage = nil
+        Task {
+            do {
+                try await syncService.grantPro(toEmail: trimmed, note: noteInput)
+                await subscriptionManager.updateEntitlements(syncService: syncService)
+                emailInput = ""
+                noteInput = ""
+                feedbackMessage = "Granted Premium to \(trimmed.lowercased())."
+            } catch {
+                feedbackMessage = error.localizedDescription
+            }
+            isBusy = false
+        }
+    }
+
+    private func revoke(email: String) {
+        isBusy = true
+        feedbackMessage = nil
+        Task {
+            do {
+                try await syncService.revokePro(forEmail: email)
+                await subscriptionManager.updateEntitlements(syncService: syncService)
+                feedbackMessage = "Revoked Premium from \(email)."
+            } catch {
+                feedbackMessage = error.localizedDescription
+            }
+            isBusy = false
         }
     }
 }

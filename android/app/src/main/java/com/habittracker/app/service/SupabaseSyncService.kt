@@ -8,16 +8,28 @@ import com.habittracker.app.data.HabitDao
 import com.habittracker.app.data.HabitLog
 import com.habittracker.app.data.LocalJsonStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
+
+data class ProGrantRow(
+    val email: String,
+    val expiresAt: String?,
+    val grantAdmin: Boolean,
+    val note: String?,
+    val grantedAt: String?
+)
 
 data class FriendStats(
     val id: String,
@@ -74,13 +86,34 @@ class SupabaseSyncService(context: Context) {
         get() = prefs.getString("current_user_id", "") ?: ""
         set(value) = prefs.edit().putString("current_user_id", value).apply()
 
+    private val _isAuthenticatedFlow = MutableStateFlow(
+        prefs.getBoolean("is_authenticated", false) && accessToken.isNotBlank() && currentUserId.isNotBlank()
+    )
+    val isAuthenticatedFlow: StateFlow<Boolean> = _isAuthenticatedFlow.asStateFlow()
+
     var isAuthenticated: Boolean
         get() = prefs.getBoolean("is_authenticated", false) && accessToken.isNotBlank() && currentUserId.isNotBlank()
-        set(value) = prefs.edit().putBoolean("is_authenticated", value).apply()
+        set(value) {
+            prefs.edit().putBoolean("is_authenticated", value).apply()
+            _isAuthenticatedFlow.value = value && accessToken.isNotBlank() && currentUserId.isNotBlank()
+        }
 
     var isProRemote: Boolean
         get() = prefs.getBoolean("is_pro_remote", false)
         set(value) = prefs.edit().putBoolean("is_pro_remote", value).apply()
+
+    private val _isAdminFlow = MutableStateFlow(prefs.getBoolean("is_admin_remote", false))
+    val isAdminFlow: StateFlow<Boolean> = _isAdminFlow.asStateFlow()
+
+    var isAdmin: Boolean
+        get() = prefs.getBoolean("is_admin_remote", false)
+        set(value) {
+            prefs.edit().putBoolean("is_admin_remote", value).apply()
+            _isAdminFlow.value = value
+        }
+
+    private val _proGrantsFlow = MutableStateFlow<List<ProGrantRow>>(emptyList())
+    val proGrantsFlow: StateFlow<List<ProGrantRow>> = _proGrantsFlow.asStateFlow()
 
     val hasCloudSession: Boolean
         get() = accessToken.isNotBlank() && currentUserId.isNotBlank()
@@ -244,6 +277,9 @@ class SupabaseSyncService(context: Context) {
         tokenExpiresAt = 0L
         currentUserId = ""
         currentUserEmail = ""
+        isProRemote = false
+        isAdmin = false
+        _proGrantsFlow.value = emptyList()
         isAuthenticated = false
     }
 
@@ -281,9 +317,23 @@ class SupabaseSyncService(context: Context) {
     }
 
     suspend fun fetchProStatus(): Boolean = withContext(Dispatchers.IO) {
-        if (!ensureSession()) return@withContext isProRemote
+        val isVipEmail = AppConfig.isComplimentaryProEmail(currentUserEmail)
+        if (!isAuthenticated) {
+            isProRemote = false
+            isAdmin = false
+            return@withContext false
+        }
+        if (!ensureSession()) {
+            if (isVipEmail) {
+                isProRemote = true
+            }
+            return@withContext isProRemote
+        }
+
+        var adminFlag = false
+        var profilePro = false
         try {
-            val endpoint = "$supabaseUrl/rest/v1/profiles?select=is_pro&id=eq.$currentUserId&limit=1"
+            val endpoint = "$supabaseUrl/rest/v1/profiles?select=is_pro,is_admin,pro_expires_at&id=eq.$currentUserId&limit=1"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("apikey", supabaseAnonKey)
@@ -293,14 +343,159 @@ class SupabaseSyncService(context: Context) {
             if (code in 200..299) {
                 val arr = JSONArray(readBody(conn, code))
                 if (arr.length() > 0) {
-                    val pro = arr.getJSONObject(0).optBoolean("is_pro", false)
-                    isProRemote = pro
-                    return@withContext pro
+                    val obj = arr.getJSONObject(0)
+                    adminFlag = obj.optBoolean("is_admin", false)
+                    val isProFlag = obj.optBoolean("is_pro", false)
+                    val expiresAt = obj.optString("pro_expires_at", "").takeIf { it != "null" && it.isNotBlank() }
+                    profilePro = adminFlag || (isProFlag && !isExpiredTimestamp(expiresAt))
                 }
             }
         } catch (_: Exception) {
         }
-        isProRemote
+
+        var grantPro = false
+        val normalizedEmail = currentUserEmail.trim().lowercase()
+        if (normalizedEmail.isNotBlank()) {
+            try {
+                val encodedEmail = URLEncoder.encode(normalizedEmail, "UTF-8")
+                val grantEndpoint = "$supabaseUrl/rest/v1/pro_grants?select=email,expires_at,grant_admin&email=eq.$encodedEmail&limit=1"
+                val conn = (URL(grantEndpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("apikey", supabaseAnonKey)
+                    setRequestProperty("Authorization", "Bearer $accessToken")
+                }
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    val arr = JSONArray(readBody(conn, code))
+                    if (arr.length() > 0) {
+                        val obj = arr.getJSONObject(0)
+                        val grantAdmin = obj.optBoolean("grant_admin", false)
+                        val expiresAt = obj.optString("expires_at", "").takeIf { it != "null" && it.isNotBlank() }
+                        if (grantAdmin || !isExpiredTimestamp(expiresAt)) {
+                            grantPro = true
+                            if (grantAdmin) adminFlag = true
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        isAdmin = adminFlag
+        val resolved = profilePro || grantPro || isVipEmail
+        isProRemote = resolved
+        resolved
+    }
+
+    suspend fun loadProGrants(): Result<List<ProGrantRow>> = withContext(Dispatchers.IO) {
+        if (!ensureSession() || !isAdmin) {
+            return@withContext Result.failure(Exception("Admin access required."))
+        }
+        try {
+            val endpoint = "$supabaseUrl/rest/v1/pro_grants?select=email,expires_at,grant_admin,note,granted_at&order=granted_at.desc"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("apikey", supabaseAnonKey)
+                setRequestProperty("Authorization", "Bearer $accessToken")
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                return@withContext Result.failure(Exception("Failed to load Pro grants ($code)"))
+            }
+            val arr = JSONArray(readBody(conn, code))
+            val list = mutableListOf<ProGrantRow>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val email = obj.optString("email", "")
+                if (email.isBlank()) continue
+                list.add(
+                    ProGrantRow(
+                        email = email,
+                        expiresAt = obj.optString("expires_at", "").takeIf { it != "null" && it.isNotBlank() },
+                        grantAdmin = obj.optBoolean("grant_admin", false),
+                        note = obj.optString("note", "").takeIf { it != "null" && it.isNotBlank() },
+                        grantedAt = obj.optString("granted_at", "").takeIf { it != "null" && it.isNotBlank() }
+                    )
+                )
+            }
+            _proGrantsFlow.value = list
+            Result.success(list)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun grantPro(email: String, note: String? = null): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!ensureSession() || !isAdmin) {
+            return@withContext Result.failure(Exception("Only admin accounts can manage Pro grants."))
+        }
+        val normalized = email.trim().lowercase()
+        if (normalized.isBlank() || !normalized.contains("@")) {
+            return@withContext Result.failure(Exception("Please enter a valid email address."))
+        }
+        try {
+            val endpoint = "$supabaseUrl/rest/v1/pro_grants?on_conflict=email"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("apikey", supabaseAnonKey)
+                setRequestProperty("Authorization", "Bearer $accessToken")
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Prefer", "resolution=merge-duplicates")
+                doOutput = true
+            }
+            val trimmedNote = note?.trim()?.takeIf { it.isNotBlank() } ?: "Complimentary Pro"
+            val payload = JSONObject().apply {
+                put("email", normalized)
+                put("grant_admin", false)
+                put("note", trimmedNote)
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                return@withContext Result.failure(Exception("Failed to grant Pro ($code)"))
+            }
+            if (normalized == currentUserEmail.trim().lowercase()) {
+                isProRemote = true
+            }
+            loadProGrants()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun revokePro(email: String): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!ensureSession() || !isAdmin) {
+            return@withContext Result.failure(Exception("Only admin accounts can manage Pro grants."))
+        }
+        val normalized = email.trim().lowercase()
+        if (normalized.isBlank()) return@withContext Result.success(Unit)
+        try {
+            val encodedEmail = URLEncoder.encode(normalized, "UTF-8")
+            val endpoint = "$supabaseUrl/rest/v1/pro_grants?email=eq.$encodedEmail"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "DELETE"
+                setRequestProperty("apikey", supabaseAnonKey)
+                setRequestProperty("Authorization", "Bearer $accessToken")
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                return@withContext Result.failure(Exception("Failed to revoke Pro ($code)"))
+            }
+            loadProGrants()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun isExpiredTimestamp(raw: String?): Boolean {
+        if (raw.isNullOrBlank()) return false
+        return try {
+            Instant.parse(raw) <= Instant.now()
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun ensureProfile() {
@@ -318,6 +513,9 @@ class SupabaseSyncService(context: Context) {
             val payload = JSONObject().apply {
                 put("id", currentUserId)
                 put("display_name", displayName)
+                if (currentUserEmail.isNotBlank()) {
+                    put("email", currentUserEmail.trim().lowercase())
+                }
                 put("friend_code", friendCode)
             }
             OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }

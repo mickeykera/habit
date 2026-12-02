@@ -26,6 +26,7 @@ struct SettingsView: View {
     @State private var showDataBackupSheet = false
     @State private var showAuthSheet = false
     @State private var showPaywallSheet = false
+    @State private var showAdminGrantsSheet = false
     @State private var editingHabit: Habit?
 
     @Query private var habits: [Habit]
@@ -102,6 +103,9 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showPaywallSheet) {
             SubscriptionPaywallSheet()
+        }
+        .sheet(isPresented: $showAdminGrantsSheet) {
+            AdminProGrantsSheet()
         }
         .alert("Reset All Data", isPresented: $showResetConfirmation) {
             Button("Cancel", role: .cancel) {}
@@ -250,6 +254,16 @@ struct SettingsView: View {
                 showPaywallSheet = true
             }
 
+            if syncService.isAuthenticated && syncService.isAdmin {
+                settingRow(
+                    title: "Admin · Grant Premium",
+                    subtitle: "Manage Pro emails",
+                    icon: "person.badge.key.fill"
+                ) {
+                    showAdminGrantsSheet = true
+                }
+            }
+
             settingRow(title: "Habit Manager", subtitle: "\(habits.count) habits", icon: "slider.horizontal.3") {
                 showHabitManager = true
             }
@@ -266,6 +280,7 @@ struct SettingsView: View {
                 settingRow(title: "Sign Out", subtitle: syncService.currentUserEmail ?? "Account", icon: "rectangle.portrait.and.arrow.right") {
                     Task {
                         await syncService.signOut()
+                        await subscriptionManager.updateEntitlements(syncService: syncService)
                     }
                 }
             }
