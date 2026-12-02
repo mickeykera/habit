@@ -44,8 +44,12 @@ final class SubscriptionManager {
         }
 
         var hasRemoteEntitlement = false
-        if let syncService, syncService.isConfigured, syncService.isAuthenticated {
-            hasRemoteEntitlement = await syncService.fetchProStatus()
+        if let syncService {
+            if syncService.isAuthenticated {
+                let vipAllowlisted = AppConfig.isComplimentaryProEmail(syncService.currentUserEmail)
+                let remotePro = await syncService.fetchProStatus()
+                hasRemoteEntitlement = remotePro || vipAllowlisted || syncService.isAdmin
+            }
         }
 
         let active = hasStoreEntitlement || hasRemoteEntitlement

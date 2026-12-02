@@ -31,4 +31,19 @@ public enum AppConfig {
 
     public static let proMonthlyProductID: String = "habittracker_pro_monthly"
     public static let proYearlyProductID: String = "habittracker_pro_yearly"
+
+    // MARK: - Complimentary VIP Pro Emails
+
+    /// Add emails here (or inject via CI secret PRO_VIP_EMAILS) to grant ad-free Pro to specific accounts.
+    public static let complimentaryProEmails: [String] = []
+
+    public static func isComplimentaryProEmail(_ email: String?) -> Bool {
+        guard let normalized = email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !normalized.isEmpty else {
+            return false
+        }
+        return complimentaryProEmails.contains {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalized
+        }
+    }
 }

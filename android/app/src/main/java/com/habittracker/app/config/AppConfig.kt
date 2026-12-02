@@ -27,4 +27,13 @@ object AppConfig {
     // Google Play Billing Subscription Product IDs
     const val PRO_MONTHLY_PRODUCT_ID: String = "habittracker_pro_monthly"
     const val PRO_YEARLY_PRODUCT_ID: String = "habittracker_pro_yearly"
+
+    // Add emails here (or inject via CI secret PRO_VIP_EMAILS) to grant ad-free Pro to specific accounts.
+    val COMPLIMENTARY_PRO_EMAILS: List<String> = emptyList()
+
+    fun isComplimentaryProEmail(email: String?): Boolean {
+        val normalized = email?.trim()?.lowercase().orEmpty()
+        if (normalized.isEmpty()) return false
+        return COMPLIMENTARY_PRO_EMAILS.any { it.trim().lowercase() == normalized }
+    }
 }
