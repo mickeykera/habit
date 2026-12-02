@@ -41,6 +41,12 @@ class SubscriptionManager(
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    @Volatile
+    private var hasStoreEntitlement: Boolean = false
+
+    @Volatile
+    private var hasRemoteEntitlement: Boolean = prefs.getBoolean("is_pro_remote", false)
+
     private val billingClient: BillingClient = BillingClient.newBuilder(appContext)
         .setListener(this)
         .enablePendingPurchases(
@@ -54,12 +60,22 @@ class SubscriptionManager(
         connectAndRefresh()
     }
 
-    fun connectAndRefresh() {
+    fun connectAndRefresh(showFeedback: Boolean = false) {
         scope.launch {
-            if (syncService.isConfigured && syncService.isAuthenticated) {
-                val remotePro = syncService.fetchProStatus()
-                if (remotePro) {
-                    updateSubscribedState(true)
+            val remotePro = if (syncService.isAuthenticated) {
+                val vipAllowlisted = AppConfig.isComplimentaryProEmail(syncService.currentUserEmail)
+                val fetched = syncService.fetchProStatus()
+                fetched || vipAllowlisted || syncService.isAdmin
+            } else {
+                false
+            }
+            hasRemoteEntitlement = remotePro
+            recomputeSubscribedState(syncStoreToCloud = false)
+            if (showFeedback) {
+                _statusMessage.value = if (_isSubscribed.value) {
+                    "Pro status active! All ads disabled."
+                } else {
+                    "No active Pro subscription or account grant found."
                 }
             }
         }
@@ -116,9 +132,8 @@ class SubscriptionManager(
                 val active = purchases.any { it.purchaseState == Purchase.PurchaseState.PURCHASED }
                 purchases.filter { it.purchaseState == Purchase.PurchaseState.PURCHASED && !it.isAcknowledged }
                     .forEach { acknowledge(it) }
-                if (active || syncService.isProRemote) {
-                    updateSubscribedState(true)
-                }
+                hasStoreEntitlement = active
+                recomputeSubscribedState(syncStoreToCloud = active)
             }
         }
     }
@@ -149,8 +164,8 @@ class SubscriptionManager(
     }
 
     fun restorePurchases() {
-        _statusMessage.value = "Checking purchases..."
-        connectAndRefresh()
+        _statusMessage.value = "Checking purchases & account status..."
+        connectAndRefresh(showFeedback = true)
     }
 
     override fun onPurchasesUpdated(result: BillingResult, purchases: MutableList<Purchase>?) {
@@ -160,7 +175,8 @@ class SubscriptionManager(
                     if (!purchase.isAcknowledged) {
                         acknowledge(purchase)
                     }
-                    updateSubscribedState(true)
+                    hasStoreEntitlement = true
+                    recomputeSubscribedState(syncStoreToCloud = true)
                     _statusMessage.value = "Pro subscription active! Ads removed."
                 }
             }
@@ -176,10 +192,11 @@ class SubscriptionManager(
         billingClient.acknowledgePurchase(ackParams) { }
     }
 
-    private fun updateSubscribedState(subscribed: Boolean) {
+    private fun recomputeSubscribedState(syncStoreToCloud: Boolean) {
+        val subscribed = hasStoreEntitlement || hasRemoteEntitlement
         _isSubscribed.value = subscribed
         prefs.edit().putBoolean("is_pro_subscribed", subscribed).apply()
-        if (subscribed && syncService.isConfigured && syncService.isAuthenticated) {
+        if (syncStoreToCloud && hasStoreEntitlement && syncService.isConfigured && syncService.isAuthenticated) {
             scope.launch {
                 syncService.syncProStatus(true)
             }

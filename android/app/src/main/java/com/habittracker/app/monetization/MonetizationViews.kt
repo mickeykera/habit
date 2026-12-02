@@ -12,13 +12,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.WorkspacePremium
@@ -26,8 +30,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +63,7 @@ import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.LoadAdError
 import com.habittracker.app.config.AppConfig
+import com.habittracker.app.service.SupabaseSyncService
 import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
 import com.habittracker.app.theme.CobaltLabel
@@ -67,6 +75,7 @@ import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
 import com.habittracker.app.theme.SecondaryText
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun BannerAdBar(
@@ -448,6 +457,12 @@ fun SubscriptionPaywallDialog(
                         Spacer(modifier = Modifier.size(8.dp))
                         Text("You have an active Pro subscription. All ads are disabled!", fontSize = 14.sp, color = PrimaryText)
                     }
+                    TextButton(
+                        onClick = { subscriptionManager.restorePurchases() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Refresh Account Status", color = CobaltBlue, fontSize = 13.sp)
+                    }
                 } else {
                     Text("Remove top & bottom banners and add unlimited habits with zero popup ads.", fontSize = 13.sp, color = SecondaryText)
 
@@ -492,6 +507,175 @@ fun SubscriptionPaywallDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text("Close", color = MutedText)
+            }
+        }
+    )
+}
+
+@Composable
+fun AdminProGrantsDialog(
+    syncService: SupabaseSyncService,
+    subscriptionManager: SubscriptionManager?,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val grants by syncService.proGrantsFlow.collectAsState()
+    var emailInput by remember { mutableStateOf("") }
+    var noteInput by remember { mutableStateOf("") }
+    var isBusy by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        syncService.loadProGrants().onFailure { err ->
+            feedback = err.message
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PageGround,
+        shape = RoundedCornerShape(14.dp),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = CobaltBlue)
+                Spacer(modifier = Modifier.size(8.dp))
+                Text("Grant Premium", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = PrimaryText)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = emailInput,
+                    onValueChange = { emailInput = it },
+                    label = { Text("Account email") },
+                    placeholder = { Text("name@example.com") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = noteInput,
+                    onValueChange = { noteInput = it },
+                    label = { Text("Note (optional)") },
+                    placeholder = { Text("Friend / VIP") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        val target = emailInput.trim()
+                        if (target.isBlank()) return@Button
+                        isBusy = true
+                        feedback = null
+                        scope.launch {
+                            val res = syncService.grantPro(target, noteInput)
+                            res.onSuccess {
+                                subscriptionManager?.connectAndRefresh()
+                                emailInput = ""
+                                noteInput = ""
+                                feedback = "Granted Premium to ${target.lowercase()}."
+                            }.onFailure { err ->
+                                feedback = err.message ?: "Failed to grant Premium."
+                            }
+                            isBusy = false
+                        }
+                    },
+                    enabled = !isBusy && emailInput.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(if (isBusy) "Updating..." else "Grant Lifetime Premium", color = CobaltLabel, fontWeight = FontWeight.SemiBold)
+                }
+
+                if (syncService.currentUserEmail.isNotBlank()) {
+                    TextButton(
+                        onClick = {
+                            val mine = syncService.currentUserEmail
+                            isBusy = true
+                            feedback = null
+                            scope.launch {
+                                syncService.grantPro(mine, "Owner").onSuccess {
+                                    subscriptionManager?.connectAndRefresh()
+                                    feedback = "Granted Premium to $mine."
+                                }.onFailure { err ->
+                                    feedback = err.message
+                                }
+                                isBusy = false
+                            }
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Grant to My Email (${syncService.currentUserEmail})", color = CobaltBlue, fontSize = 12.sp)
+                    }
+                }
+
+                feedback?.let { msg ->
+                    Text(msg, fontSize = 12.sp, color = CobaltBlue)
+                }
+
+                Text(
+                    text = "Granted Accounts (${grants.size})",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PrimaryText
+                )
+
+                if (grants.isEmpty()) {
+                    Text("No granted accounts yet.", fontSize = 12.sp, color = MutedText)
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 180.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(grants, key = { it.email }) { grant ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(CardSurface)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(grant.email, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = PrimaryText)
+                                    Text(
+                                        text = if (grant.grantAdmin) "Admin · Lifetime Pro" else (grant.note ?: "Complimentary Pro"),
+                                        fontSize = 11.sp,
+                                        color = MutedText
+                                    )
+                                }
+                                if (!grant.grantAdmin) {
+                                    IconButton(
+                                        onClick = {
+                                            isBusy = true
+                                            feedback = null
+                                            scope.launch {
+                                                syncService.revokePro(grant.email).onSuccess {
+                                                    subscriptionManager?.connectAndRefresh()
+                                                    feedback = "Revoked Premium from ${grant.email}."
+                                                }.onFailure { err ->
+                                                    feedback = err.message
+                                                }
+                                                isBusy = false
+                                            }
+                                        },
+                                        enabled = !isBusy
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Revoke", tint = MutedText, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Done", color = CobaltBlue)
             }
         }
     )

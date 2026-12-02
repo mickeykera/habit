@@ -9,14 +9,47 @@
 CREATE TABLE IF NOT EXISTS profiles (
     id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
     display_name TEXT NOT NULL DEFAULT 'Habit Tracker',
+    email TEXT,
     friend_code TEXT UNIQUE NOT NULL,
     is_pro BOOLEAN NOT NULL DEFAULT FALSE,
+    is_admin BOOLEAN NOT NULL DEFAULT FALSE,
     pro_expires_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS email TEXT;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_pro BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS pro_expires_at TIMESTAMPTZ;
+
+CREATE INDEX IF NOT EXISTS idx_profiles_email_lower ON profiles(LOWER(email));
+
+-- ============================================================
+-- 1B. ADMIN & COMPLIMENTARY PRO GRANTS (by Email)
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS pro_grants (
+    email TEXT PRIMARY KEY,
+    expires_at TIMESTAMPTZ,
+    grant_admin BOOLEAN NOT NULL DEFAULT FALSE,
+    note TEXT,
+    granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE pro_grants ADD COLUMN IF NOT EXISTS grant_admin BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE OR REPLACE FUNCTION is_current_user_admin()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT EXISTS (
+        SELECT 1 FROM profiles
+        WHERE id = auth.uid() AND is_admin = TRUE
+    );
+$$;
 
 ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
 
@@ -30,10 +63,224 @@ DROP POLICY IF EXISTS "profiles_insert" ON profiles;
 CREATE POLICY "profiles_insert" ON profiles
     FOR INSERT WITH CHECK (auth.uid() = id);
 
--- Users can only update their own profile
+-- Users can update their own profile, and admins can manage any profile
 DROP POLICY IF EXISTS "profiles_update" ON profiles;
 CREATE POLICY "profiles_update" ON profiles
-    FOR UPDATE USING (auth.uid() = id);
+    FOR UPDATE USING (auth.uid() = id OR is_current_user_admin());
+
+ALTER TABLE pro_grants ENABLE ROW LEVEL SECURITY;
+
+-- Signed-in users can check their own email grant; admins can view all grants
+DROP POLICY IF EXISTS "pro_grants_select" ON pro_grants;
+CREATE POLICY "pro_grants_select" ON pro_grants
+    FOR SELECT USING (
+        LOWER(email) = LOWER(COALESCE(auth.jwt() ->> 'email', ''))
+        OR is_current_user_admin()
+    );
+
+DROP POLICY IF EXISTS "pro_grants_insert" ON pro_grants;
+CREATE POLICY "pro_grants_insert" ON pro_grants
+    FOR INSERT WITH CHECK (is_current_user_admin() AND grant_admin = FALSE);
+
+DROP POLICY IF EXISTS "pro_grants_update" ON pro_grants;
+CREATE POLICY "pro_grants_update" ON pro_grants
+    FOR UPDATE
+    USING (is_current_user_admin())
+    WITH CHECK (is_current_user_admin() AND grant_admin = FALSE);
+
+DROP POLICY IF EXISTS "pro_grants_delete" ON pro_grants;
+CREATE POLICY "pro_grants_delete" ON pro_grants
+    FOR DELETE USING (is_current_user_admin());
+
+-- Normalize emails & sync matching profiles when grants change
+CREATE OR REPLACE FUNCTION normalize_and_sync_pro_grant()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        UPDATE profiles
+        SET is_pro = FALSE, pro_expires_at = NULL
+        WHERE is_admin = FALSE
+          AND (
+              LOWER(COALESCE(email, '')) = LOWER(OLD.email)
+              OR id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER(OLD.email))
+          );
+        RETURN OLD;
+    END IF;
+
+    NEW.email := LOWER(TRIM(NEW.email));
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_pro_grants_before ON pro_grants;
+CREATE TRIGGER trg_pro_grants_before
+    BEFORE INSERT OR UPDATE ON pro_grants
+    FOR EACH ROW EXECUTE FUNCTION normalize_and_sync_pro_grant();
+
+CREATE OR REPLACE FUNCTION apply_pro_grant_to_profiles()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+BEGIN
+    UPDATE profiles
+    SET
+        email = LOWER(NEW.email),
+        is_pro = (NEW.expires_at IS NULL OR NEW.expires_at > NOW() OR NEW.grant_admin = TRUE),
+        is_admin = CASE WHEN NEW.grant_admin = TRUE THEN TRUE ELSE is_admin END,
+        pro_expires_at = NEW.expires_at
+    WHERE LOWER(COALESCE(email, '')) = LOWER(NEW.email)
+       OR id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER(NEW.email));
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_pro_grants_after ON pro_grants;
+CREATE TRIGGER trg_pro_grants_after
+    AFTER INSERT OR UPDATE ON pro_grants
+    FOR EACH ROW EXECUTE FUNCTION apply_pro_grant_to_profiles();
+
+DROP TRIGGER IF EXISTS trg_pro_grants_after_delete ON pro_grants;
+CREATE TRIGGER trg_pro_grants_after_delete
+    AFTER DELETE ON pro_grants
+    FOR EACH ROW EXECUTE FUNCTION normalize_and_sync_pro_grant();
+
+-- Protect is_admin from client self-promotion & automatically apply email grants
+CREATE OR REPLACE FUNCTION guard_and_apply_profile_pro()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+    auth_email TEXT;
+    matched_expiry TIMESTAMPTZ;
+    has_grant BOOLEAN := FALSE;
+    want_admin BOOLEAN := FALSE;
+BEGIN
+    SELECT LOWER(email) INTO auth_email FROM auth.users WHERE id = NEW.id;
+    NEW.email := LOWER(TRIM(COALESCE(NULLIF(NEW.email, ''), auth_email, '')));
+    IF NEW.email = '' THEN
+        NEW.email := NULL;
+    END IF;
+
+    -- Prevent non-service clients from elevating is_admin themselves
+    IF auth.uid() IS NOT NULL AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role' THEN
+        IF TG_OP = 'INSERT' THEN
+            NEW.is_admin := FALSE;
+        ELSE
+            NEW.is_admin := OLD.is_admin;
+        END IF;
+    END IF;
+
+    IF NEW.email IS NOT NULL THEN
+        SELECT TRUE, g.expires_at, g.grant_admin
+        INTO has_grant, matched_expiry, want_admin
+        FROM pro_grants g
+        WHERE LOWER(g.email) = NEW.email
+          AND (g.expires_at IS NULL OR g.expires_at > NOW() OR g.grant_admin = TRUE)
+        LIMIT 1;
+    END IF;
+
+    IF want_admin THEN
+        NEW.is_admin := TRUE;
+    END IF;
+
+    IF NEW.is_admin = TRUE THEN
+        NEW.is_pro := TRUE;
+    ELSIF has_grant THEN
+        NEW.is_pro := TRUE;
+        NEW.pro_expires_at := matched_expiry;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_profiles_guard_pro ON profiles;
+CREATE TRIGGER trg_profiles_guard_pro
+    BEFORE INSERT OR UPDATE ON profiles
+    FOR EACH ROW EXECUTE FUNCTION guard_and_apply_profile_pro();
+
+-- One-line SQL helper functions for Supabase SQL Editor:
+--   SELECT grant_pro('someone@example.com');
+--   SELECT revoke_pro('someone@example.com');
+--   SELECT make_admin('owner@example.com');
+CREATE OR REPLACE FUNCTION grant_pro(target_email TEXT, duration_days INT DEFAULT NULL, grant_note TEXT DEFAULT 'VIP')
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+    normalized TEXT := LOWER(TRIM(target_email));
+    expiry TIMESTAMPTZ;
+BEGIN
+    IF normalized = '' THEN
+        RAISE EXCEPTION 'Email cannot be empty';
+    END IF;
+    IF duration_days IS NOT NULL AND duration_days > 0 THEN
+        expiry := NOW() + make_interval(days => duration_days);
+    ELSE
+        expiry := NULL;
+    END IF;
+
+    INSERT INTO pro_grants (email, expires_at, note, granted_at)
+    VALUES (normalized, expiry, grant_note, NOW())
+    ON CONFLICT (email) DO UPDATE
+    SET expires_at = EXCLUDED.expires_at,
+        note = EXCLUDED.note,
+        granted_at = NOW();
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION revoke_pro(target_email TEXT)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+    normalized TEXT := LOWER(TRIM(target_email));
+BEGIN
+    DELETE FROM pro_grants WHERE LOWER(email) = normalized;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION make_admin(target_email TEXT)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+    normalized TEXT := LOWER(TRIM(target_email));
+BEGIN
+    INSERT INTO pro_grants (email, expires_at, grant_admin, note, granted_at)
+    VALUES (normalized, NULL, TRUE, 'Owner / Admin', NOW())
+    ON CONFLICT (email) DO UPDATE
+    SET expires_at = NULL,
+        grant_admin = TRUE,
+        note = COALESCE(pro_grants.note, 'Owner / Admin'),
+        granted_at = NOW();
+
+    UPDATE profiles
+    SET is_admin = TRUE, is_pro = TRUE, email = normalized
+    WHERE LOWER(COALESCE(email, '')) = normalized
+       OR id IN (SELECT id FROM auth.users WHERE LOWER(email) = normalized);
+END;
+$$;
+
+-- Backfill emails onto existing profiles when running schema migration
+UPDATE profiles p
+SET email = LOWER(u.email)
+FROM auth.users u
+WHERE p.id = u.id AND (p.email IS NULL OR p.email = '');
 
 CREATE INDEX IF NOT EXISTS idx_profiles_friend_code ON profiles(friend_code);
 

@@ -34,6 +34,7 @@ struct ContentView: View {
     @Environment(SubscriptionManager.self) private var subscriptionManager
     @Environment(AdManager.self) private var adManager
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: AppTab = .today
     @State private var showAddHabitSheet = false
     @State private var showPaywallSheet = false
@@ -97,6 +98,13 @@ struct ContentView: View {
             await subscriptionManager.refresh(syncService: syncService)
             LocalJSONStore.save(modelContext: modelContext)
             ReminderManager.rescheduleAll(modelContext: modelContext)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task {
+                    await subscriptionManager.updateEntitlements(syncService: syncService)
+                }
+            }
         }
     }
 
