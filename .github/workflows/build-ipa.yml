@@ -96,6 +96,19 @@ jobs:
             exit 1
           fi
           echo "Found app at: $APP_PATH"
+          python3 - "$APP_PATH" <<'EOF'
+          import plistlib, pathlib, sys
+          app_dir = pathlib.Path(sys.argv[1])
+          plist_data = plistlib.loads((app_dir / "Info.plist").read_bytes())
+          print("Built Info.plist:", plist_data)
+          gad = plist_data.get("GADApplicationIdentifier", "")
+          if not gad or not gad.startswith("ca-app-pub-"):
+              raise SystemExit(f"Missing/invalid GADApplicationIdentifier in built Info.plist: {gad!r}")
+          if not (app_dir / "Assets.car").exists():
+              raise SystemExit("Missing Assets.car (AppIcon asset catalog was not compiled)")
+          if "CFBundleIcons" not in plist_data and "CFBundleIconName" not in plist_data:
+              raise SystemExit("Missing CFBundleIcons / CFBundleIconName in built Info.plist")
+          EOF
           rm -rf Payload HabitTracker.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/

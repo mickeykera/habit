@@ -41,12 +41,14 @@ struct BannerAdBar: View {
                     .buttonStyle(.plain)
                 }
 
-                AdMobBannerRepresentable(
-                    adUnitID: AppConfig.iosBannerAdUnitID,
-                    isLoaded: $isAdLoaded
-                )
-                .frame(height: 50)
-                .opacity(isAdLoaded ? 1 : 0)
+                if AdManager.isAdMobConfigured {
+                    AdMobBannerRepresentable(
+                        adUnitID: AppConfig.iosBannerAdUnitID,
+                        isLoaded: $isAdLoaded
+                    )
+                    .frame(height: 50)
+                    .opacity(isAdLoaded ? 1 : 0)
+                }
             }
             .frame(maxWidth: .infinity)
             .frame(height: 52)
@@ -73,8 +75,11 @@ private struct AdMobBannerRepresentable: UIViewRepresentable {
         let banner = BannerView(adSize: AdSizeBanner)
         banner.adUnitID = adUnitID
         banner.delegate = context.coordinator
-        banner.rootViewController = AdManager.topViewController()
-        banner.load(Request())
+        if let root = AdManager.topViewController() {
+            banner.rootViewController = root
+            context.coordinator.hasRequestedLoad = true
+            banner.load(Request())
+        }
         return banner
     }
 
@@ -82,10 +87,15 @@ private struct AdMobBannerRepresentable: UIViewRepresentable {
         if uiView.rootViewController == nil {
             uiView.rootViewController = AdManager.topViewController()
         }
+        if !context.coordinator.hasRequestedLoad, uiView.rootViewController != nil {
+            context.coordinator.hasRequestedLoad = true
+            uiView.load(Request())
+        }
     }
 
     final class Coordinator: NSObject, @preconcurrency BannerViewDelegate {
         @Binding var isLoaded: Bool
+        var hasRequestedLoad: Bool = false
 
         init(isLoaded: Binding<Bool>) {
             _isLoaded = isLoaded

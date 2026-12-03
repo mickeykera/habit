@@ -19,17 +19,27 @@ final class AdManager: NSObject, @preconcurrency FullScreenContentDelegate {
 
     private static let creditsKey = "ad_free_habit_credits"
 
+    static var isAdMobConfigured: Bool {
+        guard let appID = Bundle.main.object(forInfoDictionaryKey: "GADApplicationIdentifier") as? String else {
+            return false
+        }
+        let trimmed = appID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed.hasPrefix("ca-app-pub-")
+    }
+
     override init() {
         super.init()
         self.adFreeHabitCredits = UserDefaults.standard.integer(forKey: Self.creditsKey)
-        MobileAds.shared.start()
-        Task {
-            await preloadInterstitial()
-            await preloadRewarded()
+        guard Self.isAdMobConfigured else { return }
+        Task { @MainActor [weak self] in
+            MobileAds.shared.start()
+            await self?.preloadInterstitial()
+            await self?.preloadRewarded()
         }
     }
 
     func preloadInterstitial() async {
+        guard Self.isAdMobConfigured else { return }
         do {
             let ad = try await InterstitialAd.load(
                 with: AppConfig.iosInterstitialAdUnitID,
@@ -43,6 +53,7 @@ final class AdManager: NSObject, @preconcurrency FullScreenContentDelegate {
     }
 
     func preloadRewarded() async {
+        guard Self.isAdMobConfigured else { return }
         do {
             let ad = try await RewardedAd.load(
                 with: AppConfig.iosRewardedAdUnitID,
