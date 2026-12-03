@@ -32,7 +32,7 @@ final class AdManager: NSObject, @preconcurrency FullScreenContentDelegate {
         self.adFreeHabitCredits = UserDefaults.standard.integer(forKey: Self.creditsKey)
         guard Self.isAdMobConfigured else { return }
         Task { @MainActor [weak self] in
-            MobileAds.shared.start()
+            _ = await MobileAds.shared.start()
             await self?.preloadInterstitial()
             await self?.preloadRewarded()
         }
