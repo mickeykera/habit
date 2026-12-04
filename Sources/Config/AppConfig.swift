@@ -1,8 +1,7 @@
 import Foundation
 
 /// Central application configuration for backend, ads, and subscription services.
-/// Defaults use Google Mobile Ads test unit IDs so builds work safely out of the box;
-/// replace with your production AdMob IDs (or inject via CI secrets) before store release.
+/// Production AdMob IDs are configured below (and can be overridden via CI secrets if needed).
 public enum AppConfig {
     /// Paste your Supabase Project URL here (e.g. "https://abcdefghijklmnopqrst.supabase.co")
     public static let defaultSupabaseURL: String = ""
@@ -18,14 +17,14 @@ public enum AppConfig {
 
     // MARK: - AdMob Ad Unit IDs (iOS)
 
-    /// Top & bottom small banner ad unit ID (defaults to Google test banner ID)
-    public static let iosBannerAdUnitID: String = "ca-app-pub-3940256099942544/2934735716"
+    /// Top & bottom small banner ad unit ID
+    public static let iosBannerAdUnitID: String = "ca-app-pub-7617908314207374/8627926794"
 
-    /// 5-second skippable ad unit ID for adding 1 habit (defaults to Google test interstitial ID)
-    public static let iosInterstitialAdUnitID: String = "ca-app-pub-3940256099942544/4411468910"
+    /// 5-second skippable ad unit ID for adding 1 habit
+    public static let iosInterstitialAdUnitID: String = "ca-app-pub-7617908314207374/1362634115"
 
-    /// 30-second unskippable rewarded ad unit ID for unlocking 3 ad-free habits (defaults to Google test rewarded ID)
-    public static let iosRewardedAdUnitID: String = "ca-app-pub-3940256099942544/1712485313"
+    /// 30-second unskippable rewarded ad unit ID for unlocking 3 ad-free habits
+    public static let iosRewardedAdUnitID: String = "ca-app-pub-7617908314207374/7725908668"
 
     // MARK: - StoreKit Subscription Product IDs
 
