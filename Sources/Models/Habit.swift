@@ -121,17 +121,38 @@ final class Habit {
 
     var iconName: String {
         let t = title.lowercased()
-        if t.contains("read") || t.contains("book") { return "book.fill" }
-        if t.contains("water") || t.contains("drink") || t.contains("hydrat") { return "drop.fill" }
-        if t.contains("run") || t.contains("walk") || t.contains("gym") || t.contains("workout") || t.contains("exercise") { return "figure.run" }
-        if t.contains("sleep") || t.contains("bed") { return "bed.double.fill" }
-        if t.contains("meditat") || t.contains("mind") || t.contains("breath") { return "brain.head.profile" }
+        if t.contains("water") || t.contains("hydrat") || t.contains("h2o") { return "drop.fill" }
+        if t.contains("library") { return "books.vertical.fill" }
+        if t.contains("read") || t.contains("book") || t.contains("novel") { return "book.fill" }
+        if t.contains("church") || t.contains("mass") || t.contains("chapel") || t.contains("worship") { return "building.columns.fill" }
+        if t.contains("pray") || t.contains("bible") || t.contains("quran") || t.contains("faith") { return "sparkles" }
+        if t.contains("study") || t.contains("school") || t.contains("learn") || t.contains("homework") || t.contains("exam") { return "graduationcap.fill" }
+        if t.contains("run") || t.contains("jog") || t.contains("cardio") { return "figure.run" }
+        if t.contains("walk") || t.contains("step") || t.contains("hike") { return "figure.walk" }
+        if t.contains("gym") || t.contains("workout") || t.contains("exercise") || t.contains("lift") || t.contains("fitness") { return "dumbbell.fill" }
+        if t.contains("bike") || t.contains("cycl") { return "bicycle" }
+        if t.contains("swim") { return "figure.pool.swim" }
+        if t.contains("yoga") || t.contains("stretch") || t.contains("meditat") || t.contains("mind") || t.contains("breath") { return "figure.mind.and.body" }
+        if t.contains("sleep") || t.contains("bed") || t.contains("nap") { return "bed.double.fill" }
+        if t.contains("wake") || t.contains("morning") { return "sunrise.fill" }
+        if t.contains("smoke") || t.contains("vape") || t.contains("nicotine") { return "lungs.fill" }
+        if t.contains("alcohol") || t.contains("beer") || t.contains("wine") || t.contains("sober") { return "wineglass" }
+        if t.contains("sugar") || t.contains("junk") || t.contains("soda") || t.contains("candy") { return "fork.knife" }
+        if t.contains("caffeine") || t.contains("coffee") || t.contains("tea") { return "cup.and.saucer.fill" }
+        if t.contains("drink") { return "drop.fill" }
+        if t.contains("screen") || t.contains("phone") || t.contains("scroll") || t.contains("social") { return "iphone.slash" }
+        if t.contains("game") || t.contains("gaming") { return "gamecontroller.fill" }
+        if t.contains("eat") || t.contains("diet") || t.contains("salad") || t.contains("meal") || t.contains("cook") { return "fork.knife" }
+        if t.contains("vitamin") || t.contains("med") || t.contains("pill") { return "pills.fill" }
         if t.contains("code") || t.contains("dev") || t.contains("program") { return "laptopcomputer" }
         if t.contains("write") || t.contains("journal") || t.contains("diary") { return "pencil.line" }
-        if t.contains("caffeine") || t.contains("coffee") || t.contains("tea") { return "cup.and.saucer.fill" }
-        if t.contains("smoke") || t.contains("vape") || t.contains("nicotine") { return "wind" }
-        if t.contains("screen") || t.contains("phone") { return "iphone.slash" }
-        if type == .quit { return "leaf.fill" }
+        if t.contains("work") || t.contains("focus") || t.contains("plan") { return "briefcase.fill" }
+        if t.contains("clean") || t.contains("tidy") || t.contains("laundry") || t.contains("brush") || t.contains("teeth") { return "sparkles" }
+        if t.contains("save") || t.contains("money") || t.contains("budget") || t.contains("spend") { return "banknote.fill" }
+        if t.contains("music") || t.contains("guitar") || t.contains("piano") { return "music.note" }
+        if t.contains("art") || t.contains("draw") || t.contains("paint") { return "paintbrush.fill" }
+        if t.contains("family") || t.contains("friend") || t.contains("call") { return "person.2.fill" }
+        if type == .quit { return "hand.raised.fill" }
         return "star.fill"
     }
 

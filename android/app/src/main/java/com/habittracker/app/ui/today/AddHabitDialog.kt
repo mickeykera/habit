@@ -32,8 +32,11 @@ import androidx.compose.material.icons.filled.AddAlarm
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.Button
@@ -42,8 +45,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -227,9 +228,13 @@ fun AddHabitDialog(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Daily schedule toggle with icon
+                    // Daily schedule toggle (compact circle)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { isDaily = !isDaily }
+                            .padding(vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -245,11 +250,30 @@ fun AddHabitDialog(
                             )
                             Text("Daily Schedule", fontSize = 14.sp, color = PrimaryText)
                         }
-                        Switch(
-                            checked = isDaily,
-                            onCheckedChange = { isDaily = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = CobaltBlue)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .then(
+                                    if (isDaily) {
+                                        Modifier.background(CobaltBlue)
+                                    } else {
+                                        Modifier
+                                            .background(CardSurface)
+                                            .border(1.5.dp, Hairline, CircleShape)
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isDaily) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Daily Schedule Enabled",
+                                    tint = CobaltLabel,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
                     }
 
                     if (!isDaily) {
@@ -283,9 +307,34 @@ fun AddHabitDialog(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Multiple reminders toggle with icon
+                    // Multiple reminders toggle (compact circle with bell icon)
+                    val toggleReminders = {
+                        val enabled = !hasReminder
+                        hasReminder = enabled
+                        if (enabled) {
+                            if (editableSlots.isEmpty()) {
+                                val def = EditableReminderSlot(hour = 9, minute = 0)
+                                editableSlots = listOf(def)
+                                selectedSlotId = def.id
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) == PackageManager.PERMISSION_GRANTED
+                                permissionDeniedHint = !granted
+                                if (!granted) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            }
+                        }
+                    }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { toggleReminders() }
+                            .padding(vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -301,30 +350,28 @@ fun AddHabitDialog(
                             )
                             Text("Reminders", fontSize = 14.sp, color = PrimaryText)
                         }
-                        Switch(
-                            checked = hasReminder,
-                            onCheckedChange = { enabled ->
-                                hasReminder = enabled
-                                if (enabled) {
-                                    if (editableSlots.isEmpty()) {
-                                        val def = EditableReminderSlot(hour = 9, minute = 0)
-                                        editableSlots = listOf(def)
-                                        selectedSlotId = def.id
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .then(
+                                    if (hasReminder) {
+                                        Modifier.background(CobaltBlue)
+                                    } else {
+                                        Modifier
+                                            .background(CardSurface)
+                                            .border(1.5.dp, Hairline, CircleShape)
                                     }
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        val granted = ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.POST_NOTIFICATIONS
-                                        ) == PackageManager.PERMISSION_GRANTED
-                                        permissionDeniedHint = !granted
-                                        if (!granted) {
-                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                        }
-                                    }
-                                }
-                            },
-                            colors = SwitchDefaults.colors(checkedThumbColor = CobaltBlue)
-                        )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (hasReminder) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone,
+                                contentDescription = "Toggle Reminders",
+                                tint = if (hasReminder) CobaltLabel else MutedText,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
 
                     if (hasReminder) {

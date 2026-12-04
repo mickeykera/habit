@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -27,6 +28,7 @@ import com.habittracker.app.theme.CobaltLabel
 import com.habittracker.app.theme.Hairline
 import com.habittracker.app.theme.InverseSurface
 import com.habittracker.app.theme.InverseText
+import com.habittracker.app.theme.NegativeRed
 
 @Composable
 fun HairlineDivider(modifier: Modifier = Modifier) {
@@ -68,24 +70,33 @@ fun InverseBadge(text: String, modifier: Modifier = Modifier) {
 fun CompletionCircle(
     isCompleted: Boolean,
     isQuit: Boolean = false,
+    isSlip: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val showNegative = isQuit && isSlip
     Box(
         modifier = modifier
             .size(28.dp)
             .clip(CircleShape)
             .clickable { onClick() }
             .then(
-                if (isCompleted) {
-                    Modifier.background(CobaltBlue)
-                } else {
-                    Modifier.border(1.5.dp, Hairline, CircleShape)
+                when {
+                    showNegative -> Modifier.background(NegativeRed)
+                    isCompleted -> Modifier.background(CobaltBlue)
+                    else -> Modifier.border(1.5.dp, Hairline, CircleShape)
                 }
             ),
         contentAlignment = Alignment.Center
     ) {
-        if (isCompleted) {
+        if (showNegative) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "Slipped",
+                tint = CobaltLabel,
+                modifier = Modifier.size(16.dp)
+            )
+        } else if (isCompleted) {
             Icon(
                 imageVector = Icons.Default.Check,
                 contentDescription = "Completed",

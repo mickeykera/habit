@@ -51,7 +51,7 @@ final class HabitLog {
 
         if let log = existing {
             if asSlip && habit.type == .quit {
-                log.isSlip = true
+                log.isSlip.toggle()
                 log.isCompleted = false
             } else {
                 log.isCompleted.toggle()

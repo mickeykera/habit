@@ -54,6 +54,7 @@ import com.habittracker.app.theme.MutedText
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
 import com.habittracker.app.theme.SecondaryText
+import com.habittracker.app.ui.components.HabitIconResolver
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -237,7 +238,7 @@ fun ReportScreen(habitDao: HabitDao) {
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Star, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(12.dp))
+                                        Icon(HabitIconResolver.iconFor(habit), contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(12.dp))
                                         Spacer(modifier = Modifier.size(6.dp))
                                         Text(habit.title, fontSize = 13.sp, color = PrimaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
