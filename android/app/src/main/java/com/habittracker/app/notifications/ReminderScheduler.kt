@@ -25,6 +25,8 @@ object ReminderScheduler {
 
     const val EXTRA_HABIT_ID = "extra_habit_id"
     const val EXTRA_HABIT_TITLE = "extra_habit_title"
+    const val EXTRA_REMINDER_HOUR = "extra_reminder_hour"
+    const val EXTRA_REMINDER_MINUTE = "extra_reminder_minute"
 
     private const val DAILY_REQUEST_CODE = 900_001
     private const val PREFS_NAME = "habit_tracker_prefs"
@@ -46,50 +48,82 @@ object ReminderScheduler {
     fun scheduleHabitReminder(context: Context, habit: Habit) {
         val appContext = context.applicationContext
         createNotificationChannel(appContext)
+        cancelHabitReminder(appContext, habit.id)
 
-        if (habit.isArchived || habit.reminderHour == null || habit.reminderMinute == null) {
-            cancelHabitReminder(appContext, habit.id)
+        val slots = habit.getReminderSlots()
+        if (habit.isArchived || slots.isEmpty()) {
             return
         }
 
-        val triggerMillis = nextTriggerMillis(
-            hour = habit.reminderHour,
-            minute = habit.reminderMinute,
-            allowedWeekdays = habit.getScheduleDayList()
-        ) ?: return
+        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putStringSet(
+            "scheduled_slots_${habit.id}",
+            slots.map { it.storageKey }.toSet()
+        ).apply()
 
-        val intent = Intent(appContext, ReminderReceiver::class.java).apply {
-            action = ACTION_HABIT_REMINDER
-            putExtra(EXTRA_HABIT_ID, habit.id)
-            putExtra(EXTRA_HABIT_TITLE, habit.title)
+        val allowedWeekdays = habit.getScheduleDayList()
+        for (slot in slots) {
+            val triggerMillis = nextTriggerMillis(
+                hour = slot.hour,
+                minute = slot.minute,
+                allowedWeekdays = allowedWeekdays
+            ) ?: continue
+
+            val intent = Intent(appContext, ReminderReceiver::class.java).apply {
+                action = ACTION_HABIT_REMINDER
+                putExtra(EXTRA_HABIT_ID, habit.id)
+                putExtra(EXTRA_HABIT_TITLE, habit.title)
+                putExtra(EXTRA_REMINDER_HOUR, slot.hour)
+                putExtra(EXTRA_REMINDER_MINUTE, slot.minute)
+            }
+
+            val pendingIntent = PendingIntent.getBroadcast(
+                appContext,
+                habitSlotRequestCode(habit.id, slot.hour, slot.minute),
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            scheduleAlarm(appContext, triggerMillis, pendingIntent)
         }
-
-        val pendingIntent = PendingIntent.getBroadcast(
-            appContext,
-            habitRequestCode(habit.id),
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        scheduleAlarm(appContext, triggerMillis, pendingIntent)
     }
 
     fun cancelHabitReminder(context: Context, habitId: String) {
         val appContext = context.applicationContext
+        val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
         val intent = Intent(appContext, ReminderReceiver::class.java).apply {
             action = ACTION_HABIT_REMINDER
         }
-        val pendingIntent = PendingIntent.getBroadcast(
+
+        // Cancel legacy single request code if any
+        PendingIntent.getBroadcast(
             appContext,
             habitRequestCode(habitId),
             intent,
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-        )
-        if (pendingIntent != null) {
-            val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-            alarmManager?.cancel(pendingIntent)
-            pendingIntent.cancel()
+        )?.let { pi ->
+            alarmManager?.cancel(pi)
+            pi.cancel()
         }
+
+        // Cancel all multi-slot alarms previously registered for this habit
+        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val slotKeys = prefs.getStringSet("scheduled_slots_$habitId", emptySet()).orEmpty()
+        for (key in slotKeys) {
+            val parts = key.split(":")
+            val h = parts.getOrNull(0)?.toIntOrNull() ?: continue
+            val m = parts.getOrNull(1)?.toIntOrNull() ?: continue
+            PendingIntent.getBroadcast(
+                appContext,
+                habitSlotRequestCode(habitId, h, m),
+                intent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            )?.let { pi ->
+                alarmManager?.cancel(pi)
+                pi.cancel()
+            }
+        }
+        prefs.edit().remove("scheduled_slots_$habitId").apply()
     }
 
     fun scheduleDailyReminder(context: Context, hour: Int, minute: Int) {
@@ -200,4 +234,7 @@ object ReminderScheduler {
 
     private fun habitRequestCode(habitId: String): Int =
         (habitId.hashCode().absoluteValue % 800_000) + 1_000
+
+    private fun habitSlotRequestCode(habitId: String, hour: Int, minute: Int): Int =
+        ("${habitId}_${hour}_${minute}".hashCode().absoluteValue % 800_000) + 10_000
 }

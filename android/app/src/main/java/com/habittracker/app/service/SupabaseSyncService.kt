@@ -539,14 +539,22 @@ class SupabaseSyncService(context: Context) {
                 doOutput = true
             }
             val scheduleStr = if (habit.scheduleDays.isBlank()) "0,1,2,3,4,5,6" else habit.scheduleDays
+            val slots = habit.getReminderSlots()
             val payload = JSONObject().apply {
                 put("id", habit.id)
                 put("user_id", currentUserId)
                 put("title", habit.title)
                 put("type", habit.type)
                 put("schedule_days", scheduleStr)
-                if (habit.reminderHour != null) put("reminder_hour", habit.reminderHour) else put("reminder_hour", JSONObject.NULL)
-                if (habit.reminderMinute != null) put("reminder_minute", habit.reminderMinute) else put("reminder_minute", JSONObject.NULL)
+                if (slots.isNotEmpty()) {
+                    put("reminder_hour", slots.first().hour)
+                    put("reminder_minute", slots.first().minute)
+                    put("reminder_times", Habit.serializeReminderSlots(slots))
+                } else {
+                    put("reminder_hour", JSONObject.NULL)
+                    put("reminder_minute", JSONObject.NULL)
+                    put("reminder_times", JSONObject.NULL)
+                }
                 put("sort_order", habit.sortOrder)
                 put("is_archived", habit.isArchived)
                 put("updated_at", Instant.now().toString())
@@ -718,13 +726,16 @@ class SupabaseSyncService(context: Context) {
                 val existingHabit = habitDao.getHabitById(id)
                 val rHour = if (obj.has("reminder_hour") && !obj.isNull("reminder_hour")) obj.optInt("reminder_hour") else null
                 val rMin = if (obj.has("reminder_minute") && !obj.isNull("reminder_minute")) obj.optInt("reminder_minute") else null
+                val rTimesRaw = obj.optString("reminder_times", "").takeIf { it != "null" && it.isNotBlank() }
+                val parsedSlots = Habit.parseReminderSlots(rTimesRaw, rHour, rMin)
                 val updatedHabit = Habit(
                     id = id,
                     title = obj.optString("title", "Habit"),
                     type = obj.optString("type", "build"),
                     scheduleDays = normalizedSched,
-                    reminderHour = rHour,
-                    reminderMinute = rMin,
+                    reminderHour = parsedSlots.firstOrNull()?.hour,
+                    reminderMinute = parsedSlots.firstOrNull()?.minute,
+                    reminderTimes = Habit.serializeReminderSlots(parsedSlots),
                     isArchived = obj.optBoolean("is_archived", false),
                     createdAt = existingHabit?.createdAt ?: System.currentTimeMillis(),
                     sortOrder = obj.optInt("sort_order", 0)

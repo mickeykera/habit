@@ -50,6 +50,7 @@ struct CloudHabitDTO: Sendable {
     let scheduleDays: [Int]
     let reminderHour: Int?
     let reminderMinute: Int?
+    let reminderTimes: [String]
     let sortOrder: Int
     let isArchived: Bool
 
@@ -60,6 +61,7 @@ struct CloudHabitDTO: Sendable {
         scheduleDays: [Int],
         reminderHour: Int? = nil,
         reminderMinute: Int? = nil,
+        reminderTimes: [String] = [],
         sortOrder: Int,
         isArchived: Bool
     ) {
@@ -69,6 +71,7 @@ struct CloudHabitDTO: Sendable {
         self.scheduleDays = scheduleDays
         self.reminderHour = reminderHour
         self.reminderMinute = reminderMinute
+        self.reminderTimes = reminderTimes
         self.sortOrder = sortOrder
         self.isArchived = isArchived
     }
@@ -129,6 +132,7 @@ private struct HabitRowPayload: Codable, Sendable {
     let schedule_days: String
     let reminder_hour: Int?
     let reminder_minute: Int?
+    let reminder_times: String?
     let sort_order: Int
     let is_archived: Bool
     let updated_at: String
@@ -493,6 +497,7 @@ final class SupabaseSyncService {
             schedule_days: scheduleString,
             reminder_hour: habit.reminderHour,
             reminder_minute: habit.reminderMinute,
+            reminder_times: habit.reminderTimes.isEmpty ? nil : habit.reminderTimes.joined(separator: ","),
             sort_order: habit.sortOrder,
             is_archived: habit.isArchived,
             updated_at: Self.iso8601TimestampString(for: .now)
@@ -575,12 +580,16 @@ final class SupabaseSyncService {
         var localHabitById = Dictionary(uniqueKeysWithValues: localHabits.map { ($0.id, $0) })
 
         for remote in remoteHabits {
-            let reminderDate = Self.reminderDate(hour: remote.reminder_hour, minute: remote.reminder_minute)
+            let parsedTimes = HabitReminderTime.parseList(
+                storage: remote.reminder_times,
+                fallbackHour: remote.reminder_hour,
+                fallbackMinute: remote.reminder_minute
+            )
             if let existing = localHabitById[remote.id] {
                 existing.title = remote.title
                 existing.typeRawValue = remote.type
                 existing.scheduleDays = Self.parseScheduleDays(remote.schedule_days)
-                existing.reminderTime = reminderDate
+                existing.reminderTimes = parsedTimes
                 existing.sortOrder = remote.sort_order
                 existing.isArchived = remote.is_archived
             } else {
@@ -589,7 +598,8 @@ final class SupabaseSyncService {
                     title: remote.title,
                     type: HabitType(rawValue: remote.type) ?? .build,
                     scheduleDays: Self.parseScheduleDays(remote.schedule_days),
-                    reminderTime: reminderDate,
+                    reminderTime: parsedTimes.first?.date,
+                    reminderTimes: parsedTimes,
                     isArchived: remote.is_archived,
                     sortOrder: remote.sort_order
                 )
@@ -631,15 +641,15 @@ final class SupabaseSyncService {
         let allLocalHabits = (try? modelContext.fetch(FetchDescriptor<Habit>())) ?? []
         for habit in allLocalHabits {
             if !remoteHabitIDs.contains(habit.id) {
-                let rHour = habit.reminderTime.map { calendar.component(.hour, from: $0) }
-                let rMin = habit.reminderTime.map { calendar.component(.minute, from: $0) }
+                let slots = habit.reminderTimes
                 await syncHabit(CloudHabitDTO(
                     id: habit.id,
                     title: habit.title,
                     typeRaw: habit.typeRawValue,
                     scheduleDays: habit.scheduleDays,
-                    reminderHour: rHour,
-                    reminderMinute: rMin,
+                    reminderHour: slots.first?.hour,
+                    reminderMinute: slots.first?.minute,
+                    reminderTimes: slots.map(\.storageKey),
                     sortOrder: habit.sortOrder,
                     isArchived: habit.isArchived
                 ))

@@ -149,11 +149,11 @@ fun MainScreen(
     }
 
     LaunchedEffect(isAuthState, syncService.isConfigured) {
+        subscriptionManager.connectAndRefresh()
         LocalJsonStore.restoreIfNeeded(context, habitDao)
         if (syncService.isConfigured && isAuthState) {
             syncService.syncWithLocalDb(habitDao)
         }
-        subscriptionManager.connectAndRefresh()
         LocalJsonStore.save(context, habitDao)
         ReminderScheduler.rescheduleAll(context, habitDao)
     }
@@ -279,13 +279,14 @@ fun MainScreen(
         if (showAddHabitDialog) {
             AddHabitDialog(
                 onDismiss = { showAddHabitDialog = false },
-                onSave = { title, type, days, rHour, rMin ->
+                onSave = { title, type, days, slots ->
                     val newHabit = Habit(
                         title = title,
                         type = type.value,
                         scheduleDays = days.joinToString(","),
-                        reminderHour = rHour,
-                        reminderMinute = rMin
+                        reminderHour = slots.firstOrNull()?.hour,
+                        reminderMinute = slots.firstOrNull()?.minute,
+                        reminderTimes = Habit.serializeReminderSlots(slots)
                     )
                     showAddHabitDialog = false
                     if (isSubscribed || adManager.consumeHabitCreditIfAvailable()) {

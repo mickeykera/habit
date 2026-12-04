@@ -41,8 +41,10 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            BannerAdBar(isSubscribed: subscriptionManager.isSubscribed) {
-                showPaywallSheet = true
+            if !subscriptionManager.isSubscribed {
+                BannerAdBar(isSubscribed: subscriptionManager.isSubscribed) {
+                    showPaywallSheet = true
+                }
             }
 
             ZStack(alignment: .bottom) {
@@ -79,8 +81,10 @@ struct ContentView: View {
                     .padding(.bottom, 12)
             }
 
-            BannerAdBar(isSubscribed: subscriptionManager.isSubscribed) {
-                showPaywallSheet = true
+            if !subscriptionManager.isSubscribed {
+                BannerAdBar(isSubscribed: subscriptionManager.isSubscribed) {
+                    showPaywallSheet = true
+                }
             }
         }
         .background(Color.pageGround.ignoresSafeArea())
@@ -91,11 +95,11 @@ struct ContentView: View {
             SubscriptionPaywallSheet()
         }
         .task(id: syncService.isAuthenticated) {
+            await subscriptionManager.refresh(syncService: syncService)
             LocalJSONStore.restoreIfNeeded(modelContext: modelContext)
             if syncService.isAuthenticated {
                 await syncService.syncWithLocalStore(modelContext: modelContext)
             }
-            await subscriptionManager.refresh(syncService: syncService)
             LocalJSONStore.save(modelContext: modelContext)
             ReminderManager.rescheduleAll(modelContext: modelContext)
         }
