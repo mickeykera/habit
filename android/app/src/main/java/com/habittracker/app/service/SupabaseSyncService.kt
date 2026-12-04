@@ -178,7 +178,8 @@ class SupabaseSyncService(context: Context) {
         val trimmedName = name.trim()
 
         try {
-            val endpoint = "$supabaseUrl/auth/v1/signup"
+            val redirectEncoded = URLEncoder.encode("com.legacy.HabitTracker://callback", "UTF-8")
+            val endpoint = "$supabaseUrl/auth/v1/signup?redirect_to=$redirectEncoded"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 setRequestProperty("apikey", supabaseAnonKey)
@@ -269,6 +270,55 @@ class SupabaseSyncService(context: Context) {
 
     fun getOAuthUrl(provider: String, redirectUrl: String = "com.legacy.HabitTracker://callback"): String {
         return "$supabaseUrl/auth/v1/authorize?provider=$provider&redirect_to=$redirectUrl"
+    }
+
+    suspend fun handleAuthCallback(uri: android.net.Uri?): Boolean = withContext(Dispatchers.IO) {
+        if (uri == null || !isConfigured) return@withContext false
+        if (uri.scheme != "com.legacy.HabitTracker") return@withContext false
+
+        val params = mutableMapOf<String, String>()
+        listOfNotNull(uri.encodedFragment, uri.encodedQuery).forEach { part ->
+            part.split("&").forEach { pair ->
+                val idx = pair.indexOf("=")
+                if (idx > 0) {
+                    val key = java.net.URLDecoder.decode(pair.substring(0, idx), "UTF-8")
+                    val value = java.net.URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+                    params[key] = value
+                }
+            }
+        }
+
+        val token = params["access_token"].orEmpty()
+        if (token.isBlank()) return@withContext false
+        val ref = params["refresh_token"].orEmpty()
+        val expiresIn = params["expires_in"]?.toLongOrNull() ?: 3600L
+
+        try {
+            val userConn = (URL("$supabaseUrl/auth/v1/user").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("apikey", supabaseAnonKey)
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            val code = userConn.responseCode
+            if (code !in 200..299) return@withContext false
+            val userJson = JSONObject(readBody(userConn, code))
+            val uid = userJson.optString("id", "")
+            val userEmail = userJson.optString("email", "")
+            if (uid.isBlank() || userEmail.isBlank()) return@withContext false
+
+            accessToken = token
+            if (ref.isNotBlank()) refreshToken = ref
+            tokenExpiresAt = System.currentTimeMillis() / 1000L + expiresIn
+            currentUserId = uid
+            currentUserEmail = userEmail
+            val metaName = userJson.optJSONObject("user_metadata")?.optString("display_name", "").orEmpty()
+            if (metaName.isNotBlank()) displayName = metaName
+            isAuthenticated = true
+            ensureProfile()
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun signOut() {

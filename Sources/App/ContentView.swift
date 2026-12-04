@@ -110,6 +110,12 @@ struct ContentView: View {
                 }
             }
         }
+        .onOpenURL { url in
+            Task {
+                await syncService.handleAuthCallback(url: url)
+                await subscriptionManager.refresh(syncService: syncService)
+            }
+        }
     }
 
     private var floatingNavigationBar: some View {
