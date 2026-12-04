@@ -1,7 +1,6 @@
 package com.habittracker.app.ui.today
 
 import android.Manifest
-import android.app.TimePickerDialog
 import android.content.pm.PackageManager
 import android.os.Build
 import android.text.format.DateFormat
@@ -13,16 +12,28 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddAlarm
+import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,7 +46,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.habittracker.app.data.Habit
 import com.habittracker.app.data.HabitType
+import com.habittracker.app.data.ReminderSlot
 import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
 import com.habittracker.app.theme.CobaltLabel
@@ -58,15 +69,18 @@ import com.habittracker.app.theme.Hairline
 import com.habittracker.app.theme.MutedText
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
-import java.util.Locale
+import com.habittracker.app.ui.components.WheelTimePicker
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AddHabitDialog(
     existingHabit: Habit? = null,
     onDismiss: () -> Unit,
-    onSave: (title: String, type: HabitType, days: List<Int>, reminderHour: Int?, reminderMinute: Int?) -> Unit
+    onSave: (title: String, type: HabitType, days: List<Int>, reminderSlots: List<ReminderSlot>) -> Unit
 ) {
     val context = LocalContext.current
+    val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
+
     var title by remember(existingHabit) { mutableStateOf(existingHabit?.title ?: "") }
     var habitType by remember(existingHabit) { mutableStateOf(existingHabit?.habitType ?: HabitType.BUILD) }
     var isDaily by remember(existingHabit) {
@@ -75,15 +89,19 @@ fun AddHabitDialog(
     var selectedDays by remember(existingHabit) {
         mutableStateOf(existingHabit?.getScheduleDayList()?.toSet() ?: emptySet())
     }
+
+    val initialSlots = remember(existingHabit) {
+        existingHabit?.getReminderSlots().orEmpty().ifEmpty { listOf(ReminderSlot(9, 0)) }
+    }
     var hasReminder by remember(existingHabit) {
-        mutableStateOf(existingHabit?.reminderHour != null && existingHabit.reminderMinute != null)
+        mutableStateOf(existingHabit?.getReminderSlots()?.isNotEmpty() == true)
     }
-    var reminderHour by remember(existingHabit) {
-        mutableIntStateOf(existingHabit?.reminderHour ?: 9)
-    }
-    var reminderMinute by remember(existingHabit) {
-        mutableIntStateOf(existingHabit?.reminderMinute ?: 0)
-    }
+    var reminderSlots by remember(existingHabit) { mutableStateOf(initialSlots) }
+    var selectedSlotKey by remember(existingHabit) { mutableStateOf(initialSlots.first().storageKey) }
+
+    val activeSlot = reminderSlots.firstOrNull { it.storageKey == selectedSlotKey }
+        ?: reminderSlots.firstOrNull()
+        ?: ReminderSlot(9, 0)
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -94,19 +112,6 @@ fun AddHabitDialog(
     }
 
     val dayNames = listOf("S", "M", "T", "W", "T", "F", "S")
-
-    fun openTimePicker() {
-        TimePickerDialog(
-            context,
-            { _, selectedHour, selectedMinute ->
-                reminderHour = selectedHour
-                reminderMinute = selectedMinute
-            },
-            reminderHour,
-            reminderMinute,
-            DateFormat.is24HourFormat(context)
-        ).show()
-    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -121,7 +126,12 @@ fun AddHabitDialog(
             )
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
@@ -134,9 +144,9 @@ fun AddHabitDialog(
                     )
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // Type picker
+                // Type toggle buttons with icons
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -146,6 +156,7 @@ fun AddHabitDialog(
                 ) {
                     HabitType.entries.forEach { type ->
                         val isSelected = habitType == type
+                        val icon = if (type == HabitType.BUILD) Icons.Default.AddCircle else Icons.Default.Block
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -155,24 +166,47 @@ fun AddHabitDialog(
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = type.displayName,
-                                color = if (isSelected) CobaltLabel else PrimaryText,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = if (isSelected) CobaltLabel else PrimaryText,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = type.displayName,
+                                    color = if (isSelected) CobaltLabel else PrimaryText,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
+                // Daily schedule toggle with icon
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Daily Schedule", fontSize = 14.sp, color = PrimaryText)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CalendarMonth,
+                            contentDescription = null,
+                            tint = CobaltBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text("Daily Schedule", fontSize = 14.sp, color = PrimaryText)
+                    }
                     Switch(
                         checked = isDaily,
                         onCheckedChange = { isDaily = it },
@@ -209,25 +243,44 @@ fun AddHabitDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
+                // Multiple reminders toggle with icon
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Reminder", fontSize = 14.sp, color = PrimaryText)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Notifications,
+                            contentDescription = null,
+                            tint = CobaltBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text("Reminders", fontSize = 14.sp, color = PrimaryText)
+                    }
                     Switch(
                         checked = hasReminder,
                         onCheckedChange = { enabled ->
                             hasReminder = enabled
-                            if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                val granted = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.POST_NOTIFICATIONS
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (!granted) {
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            if (enabled) {
+                                if (reminderSlots.isEmpty()) {
+                                    val def = ReminderSlot(9, 0)
+                                    reminderSlots = listOf(def)
+                                    selectedSlotKey = def.storageKey
+                                }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.POST_NOTIFICATIONS
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (!granted) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
                                 }
                             }
                         },
@@ -236,36 +289,143 @@ fun AddHabitDialog(
                 }
 
                 if (hasReminder) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(CardSurface)
-                            .border(1.dp, Hairline, RoundedCornerShape(8.dp))
-                            .clickable { openTimePicker() }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Notifications,
-                                contentDescription = null,
-                                tint = CobaltBlue,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.size(8.dp))
-                            Text("Reminder Time", fontSize = 13.sp, color = PrimaryText)
-                        }
                         Text(
-                            text = String.format(Locale.getDefault(), "%02d:%02d", reminderHour, reminderMinute),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = CobaltBlue
+                            text = "Times (${reminderSlots.size})",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MutedText
                         )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(CobaltBlue)
+                                    .clickable {
+                                        var nextHour = ((reminderSlots.lastOrNull()?.hour ?: 8) + 3) % 24
+                                        val nextMin = reminderSlots.lastOrNull()?.minute ?: 0
+                                        var candidate = ReminderSlot(nextHour, nextMin)
+                                        var tries = 0
+                                        while (reminderSlots.contains(candidate) && tries < 24) {
+                                            nextHour = (nextHour + 1) % 24
+                                            candidate = ReminderSlot(nextHour, nextMin)
+                                            tries++
+                                        }
+                                        reminderSlots = (reminderSlots + candidate).distinct().sorted()
+                                        selectedSlotKey = candidate.storageKey
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AddAlarm,
+                                    contentDescription = null,
+                                    tint = CobaltLabel,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text("Add Time", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = CobaltLabel)
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(CardSurface)
+                                    .border(1.dp, Hairline, CircleShape)
+                                    .clickable {
+                                        val preset = listOf(8, 11, 14, 17, 20).map { ReminderSlot(it, 0) }
+                                        reminderSlots = preset
+                                        selectedSlotKey = preset.first().storageKey
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WaterDrop,
+                                    contentDescription = null,
+                                    tint = CobaltBlue,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text("5× Day", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = CobaltBlue)
+                            }
+                        }
                     }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        reminderSlots.forEach { slot ->
+                            val isSelected = slot.storageKey == activeSlot.storageKey
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) CobaltBlue else CardSurface)
+                                    .border(1.dp, if (isSelected) CobaltBlue else Hairline, CircleShape)
+                                    .clickable { selectedSlotKey = slot.storageKey }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Schedule,
+                                    contentDescription = null,
+                                    tint = if (isSelected) CobaltLabel else CobaltBlue,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = slot.formatted(is24Hour),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (isSelected) CobaltLabel else PrimaryText
+                                )
+                                if (reminderSlots.size > 1) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Remove reminder",
+                                        tint = if (isSelected) CobaltLabel else MutedText,
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clickable {
+                                                val remaining = reminderSlots.filterNot { it.storageKey == slot.storageKey }
+                                                reminderSlots = remaining
+                                                if (selectedSlotKey == slot.storageKey) {
+                                                    selectedSlotKey = remaining.firstOrNull()?.storageKey ?: ""
+                                                }
+                                            }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // iPhone-style rotating dial for the selected reminder time
+                    WheelTimePicker(
+                        hour = activeSlot.hour,
+                        minute = activeSlot.minute,
+                        onTimeChanged = { newH, newM ->
+                            val updated = ReminderSlot(newH, newM)
+                            val updatedList = reminderSlots.map {
+                                if (it.storageKey == activeSlot.storageKey) updated else it
+                            }.distinct().sorted()
+                            reminderSlots = updatedList
+                            selectedSlotKey = updated.storageKey
+                        }
+                    )
                 }
             }
         },
@@ -277,8 +437,7 @@ fun AddHabitDialog(
                             title.trim(),
                             habitType,
                             if (isDaily) emptyList() else selectedDays.toList().sorted(),
-                            if (hasReminder) reminderHour else null,
-                            if (hasReminder) reminderMinute else null
+                            if (hasReminder) reminderSlots.distinct().sorted() else emptyList()
                         )
                     }
                 },

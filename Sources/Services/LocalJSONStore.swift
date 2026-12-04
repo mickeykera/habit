@@ -46,6 +46,7 @@ enum LocalJSONStore {
         let scheduleDays: [Int]
         let reminderHour: Int?
         let reminderMinute: Int?
+        let reminderTimes: [String]?
         let isArchived: Bool
         let createdAt: String
         let sortOrder: Int
@@ -76,8 +77,10 @@ enum LocalJSONStore {
         let calendar = Calendar.current
 
         let habitPayloads: [HabitPayload] = habits.map { habit in
-            let rHour = habit.reminderTime.map { calendar.component(.hour, from: $0) }
-            let rMin = habit.reminderTime.map { calendar.component(.minute, from: $0) }
+            let slots = habit.reminderTimes
+            let rHour = slots.first?.hour
+            let rMin = slots.first?.minute
+            let rTimes = slots.isEmpty ? nil : slots.map(\.storageKey)
             let logPayloads: [HabitLogPayload] = habit.logs
                 .sorted { $0.date < $1.date }
                 .map { log in
@@ -96,6 +99,7 @@ enum LocalJSONStore {
                 scheduleDays: habit.scheduleDays,
                 reminderHour: rHour,
                 reminderMinute: rMin,
+                reminderTimes: rTimes,
                 isArchived: habit.isArchived,
                 createdAt: isoFormatter.string(from: habit.createdAt),
                 sortOrder: habit.sortOrder,
@@ -209,6 +213,7 @@ enum LocalJSONStore {
                     scheduleDays: scheduleDays,
                     reminderHour: nil,
                     reminderMinute: nil,
+                    reminderTimes: nil,
                     isArchived: item["isArchived"] as? Bool ?? false,
                     createdAt: ISO8601DateFormatter().string(from: .now),
                     sortOrder: index,
@@ -244,13 +249,12 @@ enum LocalJSONStore {
         for item in payloads {
             let habitUUID = UUID(uuidString: item.id) ?? UUID()
             let type = HabitType(rawValue: item.type) ?? .build
-            let reminderDate: Date? = {
-                guard let hour = item.reminderHour, let minute = item.reminderMinute else { return nil }
-                var comps = DateComponents()
-                comps.hour = hour
-                comps.minute = minute
-                return Calendar.current.date(from: comps)
-            }()
+            let reminderStorage = item.reminderTimes?.joined(separator: ",")
+            let parsedReminders = HabitReminderTime.parseList(
+                storage: reminderStorage,
+                fallbackHour: item.reminderHour,
+                fallbackMinute: item.reminderMinute
+            )
             let createdDate = isoFormatter.date(from: item.createdAt) ?? .now
 
             let targetHabit: Habit
@@ -258,7 +262,7 @@ enum LocalJSONStore {
                 existing.title = item.title
                 existing.type = type
                 existing.scheduleDays = item.scheduleDays
-                existing.reminderTime = reminderDate
+                existing.reminderTimes = parsedReminders
                 existing.isArchived = item.isArchived
                 existing.sortOrder = item.sortOrder
                 targetHabit = existing
@@ -268,7 +272,8 @@ enum LocalJSONStore {
                     title: item.title,
                     type: type,
                     scheduleDays: item.scheduleDays,
-                    reminderTime: reminderDate,
+                    reminderTime: parsedReminders.first?.date,
+                    reminderTimes: parsedReminders,
                     isArchived: item.isArchived,
                     createdAt: createdDate,
                     sortOrder: item.sortOrder

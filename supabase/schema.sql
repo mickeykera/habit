@@ -377,6 +377,7 @@ CREATE TABLE IF NOT EXISTS habits (
     schedule_days TEXT NOT NULL DEFAULT '0,1,2,3,4,5,6',
     reminder_hour INT,
     reminder_minute INT,
+    reminder_times TEXT,
     sort_order INT NOT NULL DEFAULT 0,
     is_archived BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -385,6 +386,7 @@ CREATE TABLE IF NOT EXISTS habits (
 
 ALTER TABLE habits ADD COLUMN IF NOT EXISTS reminder_hour INT;
 ALTER TABLE habits ADD COLUMN IF NOT EXISTS reminder_minute INT;
+ALTER TABLE habits ADD COLUMN IF NOT EXISTS reminder_times TEXT;
 
 ALTER TABLE habits ENABLE ROW LEVEL SECURITY;
 
