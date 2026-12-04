@@ -3,7 +3,9 @@ package com.habittracker.app.domain
 import com.habittracker.app.data.Habit
 import com.habittracker.app.data.HabitLog
 import com.habittracker.app.data.HabitType
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 
 object StreakCalculator {
 
@@ -17,10 +19,26 @@ object StreakCalculator {
         val isEvaluatingToday = asOfDate == today
         var allowIncompleteToday = isEvaluatingToday
 
+        val createdDate = Instant.ofEpochMilli(habit.createdAt)
+            .atZone(ZoneId.systemDefault())
+            .toLocalDate()
+        val earliestLogDate = logs.mapNotNull {
+            runCatching { LocalDate.parse(it.dateString) }.getOrNull()
+        }.minOrNull()
+        val quitStartDate = if (earliestLogDate != null && earliestLogDate.isBefore(createdDate)) {
+            earliestLogDate
+        } else {
+            createdDate
+        }
+
         var streak = 0
         var currentDate = asOfDate
 
         for (i in 0 until 1000) {
+            if (habit.habitType == HabitType.QUIT && currentDate.isBefore(quitStartDate)) {
+                return streak
+            }
+
             val zeroBasedWeekday = currentDate.dayOfWeek.value % 7 // 0=Sun..6=Sat
 
             if (habit.isScheduledOn(zeroBasedWeekday)) {

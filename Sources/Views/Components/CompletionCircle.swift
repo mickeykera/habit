@@ -3,12 +3,23 @@ import SwiftUI
 struct CompletionCircle: View {
     let isCompleted: Bool
     var isQuit: Bool = false
+    var isSlip: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var showNegative: Bool { isQuit && isSlip }
+
     var body: some View {
         ZStack {
-            if isCompleted {
+            if showNegative {
+                Circle()
+                    .fill(Color.red)
+                    .frame(width: 28, height: 28)
+
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Color.cobaltLabel)
+            } else if isCompleted {
                 Circle()
                     .fill(Color.cobaltBlue)
                     .frame(width: 28, height: 28)
@@ -22,8 +33,8 @@ struct CompletionCircle: View {
                     .frame(width: 28, height: 28)
             }
         }
-        .animation(reduceMotion ? .none : .snappySpring, value: isCompleted)
-        .accessibilityLabel(isCompleted ? "Completed" : "Not completed")
+        .animation(reduceMotion ? .none : .snappySpring, value: isCompleted || showNegative)
+        .accessibilityLabel(showNegative ? "Slipped" : (isCompleted ? "Completed" : "Not completed"))
     }
 }
 

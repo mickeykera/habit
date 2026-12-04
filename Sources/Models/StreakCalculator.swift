@@ -28,11 +28,19 @@ enum StreakCalculator: Sendable {
         var currentDate = calendar.startOfDay(for: date)
         let isEvaluatingToday = calendar.isDateInToday(currentDate)
 
+        let createdDay = calendar.startOfDay(for: habit.createdAt)
+        let earliestLogDay = logs.map { calendar.startOfDay(for: $0.date) }.min()
+        let quitStartDay = min(createdDay, earliestLogDay ?? createdDay)
+
         // For build habits, today is in progress: an incomplete status today does not wipe
         // yesterday's established streak yet.
         var allowIncompleteToday = isEvaluatingToday
 
         for _ in 0..<1000 {
+            if habit.type == .quit && currentDate < quitStartDay {
+                return streak
+            }
+
             let weekday = calendar.component(.weekday, from: currentDate)
 
             if habit.isScheduled(on: weekday) {
