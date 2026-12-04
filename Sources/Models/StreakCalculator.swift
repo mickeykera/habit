@@ -41,9 +41,7 @@ enum StreakCalculator: Sendable {
                 return streak
             }
 
-            let weekday = calendar.component(.weekday, from: currentDate)
-
-            if habit.isScheduled(on: weekday) {
+            if habit.isScheduled(on: currentDate) {
                 let log = logsByDate[currentDate]
 
                 switch habit.type {

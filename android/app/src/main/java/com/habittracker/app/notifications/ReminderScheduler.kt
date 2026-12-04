@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.net.Uri
 import android.os.Build
 import com.habittracker.app.data.Habit
 import com.habittracker.app.data.HabitDao
@@ -17,6 +19,7 @@ import kotlin.math.absoluteValue
 
 object ReminderScheduler {
     const val CHANNEL_ID = "habit_reminders"
+    const val SILENT_CHANNEL_ID = "habit_reminders_silent"
     private const val CHANNEL_NAME = "Habit & Task Reminders"
     private const val CHANNEL_DESC = "Scheduled reminders to complete your daily habits and tasks"
 
@@ -33,6 +36,7 @@ object ReminderScheduler {
 
     fun createNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 CHANNEL_NAME,
@@ -40,9 +44,50 @@ object ReminderScheduler {
             ).apply {
                 description = CHANNEL_DESC
             }
-            val manager = context.getSystemService(NotificationManager::class.java)
-            manager?.createNotificationChannel(channel)
+            manager.createNotificationChannel(channel)
+
+            val silentChannel = NotificationChannel(
+                SILENT_CHANNEL_ID,
+                "$CHANNEL_NAME (Silent)",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = CHANNEL_DESC
+                setSound(null, null)
+            }
+            manager.createNotificationChannel(silentChannel)
         }
+    }
+
+    fun resolveChannelId(context: Context, ringtoneUri: String): String {
+        createNotificationChannel(context)
+        if (ringtoneUri == "silent") return SILENT_CHANNEL_ID
+        if (ringtoneUri.isBlank()) return CHANNEL_ID
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channelId = "habit_reminders_sound_${ringtoneUri.hashCode().absoluteValue}"
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (manager != null && manager.getNotificationChannel(channelId) == null) {
+                val uri = runCatching { Uri.parse(ringtoneUri) }.getOrNull()
+                if (uri != null) {
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    val customChannel = NotificationChannel(
+                        channelId,
+                        "$CHANNEL_NAME (Custom Sound)",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = CHANNEL_DESC
+                        setSound(uri, attrs)
+                    }
+                    manager.createNotificationChannel(customChannel)
+                    return channelId
+                }
+            } else if (manager?.getNotificationChannel(channelId) != null) {
+                return channelId
+            }
+        }
+        return CHANNEL_ID
     }
 
     fun scheduleHabitReminder(context: Context, habit: Habit) {

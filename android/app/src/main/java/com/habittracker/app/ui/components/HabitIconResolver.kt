@@ -1,9 +1,11 @@
 package com.habittracker.app.ui.components
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Church
 import androidx.compose.material.icons.filled.CleaningServices
@@ -15,9 +17,11 @@ import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.LocalCafe
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.LocalLibrary
 import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.MonitorWeight
 import androidx.compose.material.icons.filled.MoneyOff
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NoDrinks
@@ -41,10 +45,63 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.habittracker.app.data.Habit
 import com.habittracker.app.data.HabitType
 
+data class HabitIconOption(
+    val key: String,
+    val label: String,
+    val icon: ImageVector
+)
+
 /**
- * Resolves a relevant Material icon for common build and quit habits based on the habit title.
+ * Resolves custom emojis/icons or falls back to relevant Material icons for common habits.
  */
 object HabitIconResolver {
+    val selectableIcons: List<HabitIconOption> = listOf(
+        HabitIconOption("water", "Water", Icons.Default.WaterDrop),
+        HabitIconOption("walk", "Walk", Icons.Default.DirectionsWalk),
+        HabitIconOption("run", "Run", Icons.Default.DirectionsRun),
+        HabitIconOption("bike", "Cycling", Icons.Default.DirectionsBike),
+        HabitIconOption("gym", "Workout", Icons.Default.FitnessCenter),
+        HabitIconOption("stand", "Stand", Icons.Default.AccessibilityNew),
+        HabitIconOption("sleep", "Sleep", Icons.Default.Bedtime),
+        HabitIconOption("meditation", "Meditate", Icons.Default.SelfImprovement),
+        HabitIconOption("calorie", "Active Cal", Icons.Default.Bolt),
+        HabitIconOption("burn", "Burn Cal", Icons.Default.LocalFireDepartment),
+        HabitIconOption("weight", "Weight", Icons.Default.MonitorWeight),
+        HabitIconOption("book", "Book", Icons.Default.MenuBook),
+        HabitIconOption("library", "Library", Icons.Default.LocalLibrary),
+        HabitIconOption("church", "Church", Icons.Default.Church),
+        HabitIconOption("pray", "Faith", Icons.Default.AutoAwesome),
+        HabitIconOption("study", "Study", Icons.Default.School),
+        HabitIconOption("alcohol", "No Alcohol", Icons.Default.NoDrinks),
+        HabitIconOption("coffee", "Caffeine", Icons.Default.LocalCafe),
+        HabitIconOption("smoke", "No Smoke", Icons.Default.SmokeFree),
+        HabitIconOption("phone", "No Screen", Icons.Default.PhoneDisabled),
+        HabitIconOption("eat", "Diet", Icons.Default.Restaurant),
+        HabitIconOption("vitamins", "Meds", Icons.Default.Medication),
+        HabitIconOption("code", "Code", Icons.Default.Code),
+        HabitIconOption("write", "Journal", Icons.Default.EditNote),
+        HabitIconOption("work", "Focus", Icons.Default.Work),
+        HabitIconOption("clean", "Clean", Icons.Default.CleaningServices),
+        HabitIconOption("save", "Save", Icons.Default.Savings),
+        HabitIconOption("music", "Music", Icons.Default.MusicNote),
+        HabitIconOption("art", "Art", Icons.Default.Brush),
+        HabitIconOption("swim", "Swim", Icons.Default.Pool),
+        HabitIconOption("heart", "Heart", Icons.Default.Favorite),
+        HabitIconOption("sun", "Morning", Icons.Default.WbSunny),
+        HabitIconOption("family", "People", Icons.Default.People),
+        HabitIconOption("star", "Star", Icons.Default.Star),
+        HabitIconOption("block", "Quit", Icons.Default.Block)
+    )
+
+    val selectableEmojis: List<String> = listOf(
+        "💧", "🚶", "🏃", "🚴", "💪", "🧘", "😴", "🧍",
+        "🔥", "⚡", "⚖️", "📚", "📖", "⛪", "🙏", "🎓",
+        "☕", "🍷", "🚭", "📱", "✍️", "💻", "🎵", "🎨",
+        "💰", "🥗", "💊", "🧹", "✨", "⭐", "❤️", "🌞"
+    )
+
+    private val iconsByKey: Map<String, ImageVector> = selectableIcons.associate { it.key to it.icon }
+
     private val titleIconRules: List<Pair<List<String>, ImageVector>> = listOf(
         listOf("water", "hydrat", "h2o") to Icons.Default.WaterDrop,
         listOf("library") to Icons.Default.LocalLibrary,
@@ -52,9 +109,13 @@ object HabitIconResolver {
         listOf("church", "mass", "chapel", "worship", "sermon") to Icons.Default.Church,
         listOf("pray", "bible", "quran", "faith", "devotion", "mosque") to Icons.Default.AutoAwesome,
         listOf("study", "school", "learn", "homework", "exam", "course", "class") to Icons.Default.School,
+        listOf("stand") to Icons.Default.AccessibilityNew,
+        listOf("active cal") to Icons.Default.Bolt,
+        listOf("burn cal", "calorie") to Icons.Default.LocalFireDepartment,
+        listOf("weight", "weigh") to Icons.Default.MonitorWeight,
         listOf("run", "jog", "sprint", "cardio") to Icons.Default.DirectionsRun,
         listOf("walk", "step", "hike") to Icons.Default.DirectionsWalk,
-        listOf("gym", "workout", "lift", "weight", "fitness", "pushup", "exercise", "train") to Icons.Default.FitnessCenter,
+        listOf("gym", "workout", "lift", "fitness", "pushup", "exercise", "train") to Icons.Default.FitnessCenter,
         listOf("bike", "cycl") to Icons.Default.DirectionsBike,
         listOf("swim") to Icons.Default.Pool,
         listOf("yoga", "stretch", "pilates", "meditat", "mindful", "breath", "calm") to Icons.Default.SelfImprovement,
@@ -83,7 +144,22 @@ object HabitIconResolver {
         listOf("family", "friend", "call", "mom", "dad") to Icons.Default.People
     )
 
+    fun customEmoji(customIcon: String): String? {
+        if (!customIcon.startsWith("emoji:")) return null
+        return customIcon.removePrefix("emoji:").takeIf { it.isNotBlank() }
+    }
+
+    fun iconForCustomString(customIcon: String): ImageVector? {
+        if (!customIcon.startsWith("icon:")) return null
+        val key = customIcon.removePrefix("icon:")
+        return iconsByKey[key]
+    }
+
+    fun iconByKey(key: String): ImageVector =
+        iconsByKey[key] ?: Icons.Default.Star
+
     fun iconFor(habit: Habit): ImageVector {
+        iconForCustomString(habit.customIcon)?.let { return it }
         val lower = habit.title.lowercase()
         for ((keywords, icon) in titleIconRules) {
             if (keywords.any { lower.contains(it) }) {

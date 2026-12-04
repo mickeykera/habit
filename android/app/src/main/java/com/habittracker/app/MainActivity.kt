@@ -74,6 +74,7 @@ import com.habittracker.app.theme.TopLightBevel
 import com.habittracker.app.theme.WellBrush
 import com.habittracker.app.ui.auth.AuthScreen
 import com.habittracker.app.ui.calendar.CalendarScreen
+import com.habittracker.app.ui.components.CheckInMethodDialog
 import com.habittracker.app.ui.friends.FriendsScreen
 import com.habittracker.app.ui.report.ReportScreen
 import com.habittracker.app.ui.settings.SettingsScreen
@@ -155,8 +156,15 @@ fun MainScreen(
     var showPaywallDialog by remember { mutableStateOf(false) }
     val isSubscribed by subscriptionManager.isSubscribed.collectAsState()
     val isAuthState by syncService.isAuthenticatedFlow.collectAsState()
+    val allHabits by habitDao.getActiveHabits().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val prefs = remember(context) {
+        context.getSharedPreferences("habit_tracker_prefs", android.content.Context.MODE_PRIVATE)
+    }
+    var showCheckInMethodPrompt by remember {
+        mutableStateOf(!prefs.getBoolean("has_chosen_check_in_method", false))
+    }
 
     fun commitNewHabit(newHabit: Habit) {
         scope.launch {
@@ -299,22 +307,29 @@ fun MainScreen(
 
         if (showAddHabitDialog) {
             AddHabitDialog(
+                existingGroups = allHabits.map { it.groupName }.distinct(),
                 onDismiss = { showAddHabitDialog = false },
-                onSave = { title, type, days, slots ->
-                    val newHabit = Habit(
-                        title = title,
-                        type = type.value,
-                        scheduleDays = days.joinToString(","),
-                        reminderHour = slots.firstOrNull()?.hour,
-                        reminderMinute = slots.firstOrNull()?.minute,
-                        reminderTimes = Habit.serializeReminderSlots(slots)
-                    )
+                onSave = { newHabit ->
                     showAddHabitDialog = false
                     if (isSubscribed || adManager.consumeHabitCreditIfAvailable()) {
                         commitNewHabit(newHabit)
                     } else {
                         pendingNewHabit = newHabit
                     }
+                }
+            )
+        }
+
+        if (showCheckInMethodPrompt) {
+            CheckInMethodDialog(
+                initialMethod = prefs.getString("check_in_method", "tap") ?: "tap",
+                onSelect = { chosen ->
+                    prefs.edit()
+                        .putString("check_in_method", chosen)
+                        .putBoolean("has_chosen_check_in_method", true)
+                        .apply()
+                    showCheckInMethodPrompt = false
+                    scope.launch { LocalJsonStore.save(context, habitDao) }
                 }
             )
         }

@@ -50,13 +50,15 @@ class ReminderReceiver : BroadcastReceiver() {
                             return@launch
                         }
 
-                        if (habit.isScheduledOn(zeroBasedWeekday)) {
+                        if (habit.isScheduledOnDate(today)) {
                             val log = dao.getLog(habit.id, todayString)
                             if (log?.isCompleted != true) {
                                 val notifKey = "${habit.id}_${slotHour}_${slotMinute}"
+                                val channelId = ReminderScheduler.resolveChannelId(appContext, habit.reminderRingtoneUri)
                                 postNotification(
                                     context = appContext,
                                     notificationId = (notifKey.hashCode().absoluteValue % 800_000) + 100,
+                                    channelId = channelId,
                                     title = "HabitTracker",
                                     body = "Time for: ${habit.title}"
                                 )
@@ -71,7 +73,7 @@ class ReminderReceiver : BroadcastReceiver() {
                         if (!prefs.getBoolean("daily_reminder_enabled", false)) return@launch
 
                         val scheduledToday = dao.getAllHabits()
-                            .filter { !it.isArchived && it.isScheduledOn(zeroBasedWeekday) }
+                            .filter { !it.isArchived && it.isScheduledOnDate(today) }
                         val incompleteCount = scheduledToday.count { habit ->
                             dao.getLog(habit.id, todayString)?.isCompleted != true
                         }
@@ -85,6 +87,7 @@ class ReminderReceiver : BroadcastReceiver() {
                             postNotification(
                                 context = appContext,
                                 notificationId = 99_001,
+                                channelId = ReminderScheduler.CHANNEL_ID,
                                 title = "HabitTracker",
                                 body = body
                             )
@@ -104,6 +107,7 @@ class ReminderReceiver : BroadcastReceiver() {
     private fun postNotification(
         context: Context,
         notificationId: Int,
+        channelId: String = ReminderScheduler.CHANNEL_ID,
         title: String,
         body: String
     ) {
@@ -125,7 +129,7 @@ class ReminderReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
