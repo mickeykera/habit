@@ -1,12 +1,10 @@
 package com.habittracker.app.ui.settings
 
 import android.Manifest
-import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.text.format.DateFormat
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -102,6 +100,7 @@ import com.habittracker.app.theme.SecondaryText
 import com.habittracker.app.theme.TopLightBevel
 import com.habittracker.app.theme.WellBrush
 import com.habittracker.app.ui.components.HairlineDivider
+import com.habittracker.app.ui.components.WheelTimePickerDialog
 import kotlinx.coroutines.launch
 
 @Composable
@@ -125,6 +124,7 @@ fun SettingsScreen(
     val isAdmin by syncService.isAdminFlow.collectAsState()
     var showAdminGrantsDialog by remember { mutableStateOf(false) }
     var showPreferencesDialog by remember { mutableStateOf(false) }
+    var showDailyWheelPicker by remember { mutableStateOf(false) }
     var showHabitManagerDialog by remember { mutableStateOf(false) }
     var showDataBackupDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
@@ -699,29 +699,7 @@ fun SettingsScreen(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(CardSurface)
                                 .border(1.dp, Hairline, RoundedCornerShape(8.dp))
-                                .clickable {
-                                    TimePickerDialog(
-                                        context,
-                                        { _, h, m ->
-                                            dailyReminderHour = h
-                                            dailyReminderMinute = m
-                                            prefs.edit()
-                                                .putInt("daily_reminder_hour", h)
-                                                .putInt("daily_reminder_minute", m)
-                                                .apply()
-                                            ReminderScheduler.scheduleDailyReminder(context, h, m)
-                                            scope.launch {
-                                                LocalJsonStore.save(context, habitDao)
-                                                if (syncService.isConfigured) {
-                                                    syncService.syncPreferences()
-                                                }
-                                            }
-                                        },
-                                        dailyReminderHour,
-                                        dailyReminderMinute,
-                                        DateFormat.is24HourFormat(context)
-                                    ).show()
-                                }
+                                .clickable { showDailyWheelPicker = true }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -785,8 +763,11 @@ fun SettingsScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(habit.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = PrimaryText)
-                                    val reminderLabel = if (habit.reminderHour != null && habit.reminderMinute != null) {
-                                        " · " + String.format(Locale.getDefault(), "%02d:%02d", habit.reminderHour, habit.reminderMinute)
+                                    val slots = habit.getReminderSlots()
+                                    val reminderLabel = if (slots.isNotEmpty()) {
+                                        " · " + slots.joinToString(", ") {
+                                            String.format(Locale.getDefault(), "%02d:%02d", it.hour, it.minute)
+                                        }
                                     } else {
                                         ""
                                     }
@@ -1050,18 +1031,44 @@ fun SettingsScreen(
         )
     }
 
+    if (showDailyWheelPicker) {
+        WheelTimePickerDialog(
+            initialHour = dailyReminderHour,
+            initialMinute = dailyReminderMinute,
+            title = "Daily Reminder Time",
+            onDismiss = { showDailyWheelPicker = false },
+            onConfirm = { h, m ->
+                dailyReminderHour = h
+                dailyReminderMinute = m
+                prefs.edit()
+                    .putInt("daily_reminder_hour", h)
+                    .putInt("daily_reminder_minute", m)
+                    .apply()
+                ReminderScheduler.scheduleDailyReminder(context, h, m)
+                scope.launch {
+                    LocalJsonStore.save(context, habitDao)
+                    if (syncService.isConfigured) {
+                        syncService.syncPreferences()
+                    }
+                }
+                showDailyWheelPicker = false
+            }
+        )
+    }
+
     editingHabit?.let { habitToEdit ->
         AddHabitDialog(
             existingHabit = habitToEdit,
             onDismiss = { editingHabit = null },
-            onSave = { title, type, days, rHour, rMin ->
+            onSave = { title, type, days, slots ->
                 scope.launch {
                     val updated = habitToEdit.copy(
                         title = title,
                         type = type.value,
                         scheduleDays = days.joinToString(","),
-                        reminderHour = rHour,
-                        reminderMinute = rMin
+                        reminderHour = slots.firstOrNull()?.hour,
+                        reminderMinute = slots.firstOrNull()?.minute,
+                        reminderTimes = Habit.serializeReminderSlots(slots)
                     )
                     habitDao.updateHabit(updated)
                     ReminderScheduler.scheduleHabitReminder(context, updated)

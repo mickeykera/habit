@@ -134,6 +134,15 @@ object LocalJsonStore {
             val scheduleDaysStr = scheduleDaysList.distinct().sorted().joinToString(",")
             val reminderHour = if (obj.has("reminderHour") && !obj.isNull("reminderHour")) obj.optInt("reminderHour") else null
             val reminderMinute = if (obj.has("reminderMinute") && !obj.isNull("reminderMinute")) obj.optInt("reminderMinute") else null
+            val timesList = mutableListOf<String>()
+            val timesArr = obj.optJSONArray("reminderTimes")
+            if (timesArr != null) {
+                for (j in 0 until timesArr.length()) {
+                    val s = timesArr.optString(j, "").trim()
+                    if (s.isNotEmpty()) timesList.add(s)
+                }
+            }
+            val parsedSlots = Habit.parseReminderSlots(timesList.joinToString(","), reminderHour, reminderMinute)
             val isArchived = obj.optBoolean("isArchived", false)
             val sortOrder = obj.optInt("sortOrder", i)
             val createdAtMillis = obj.optString("createdAt", "").takeIf { it.isNotBlank() }?.let {
@@ -145,8 +154,9 @@ object LocalJsonStore {
                 title = title,
                 type = type,
                 scheduleDays = scheduleDaysStr,
-                reminderHour = reminderHour,
-                reminderMinute = reminderMinute,
+                reminderHour = parsedSlots.firstOrNull()?.hour,
+                reminderMinute = parsedSlots.firstOrNull()?.minute,
+                reminderTimes = Habit.serializeReminderSlots(parsedSlots),
                 isArchived = isArchived,
                 createdAt = createdAtMillis,
                 sortOrder = sortOrder
@@ -233,8 +243,16 @@ object LocalJsonStore {
                 put("title", habit.title)
                 put("type", habit.type)
                 put("scheduleDays", JSONArray(habit.getScheduleDayList()))
-                if (habit.reminderHour != null) put("reminderHour", habit.reminderHour) else put("reminderHour", JSONObject.NULL)
-                if (habit.reminderMinute != null) put("reminderMinute", habit.reminderMinute) else put("reminderMinute", JSONObject.NULL)
+                val slots = habit.getReminderSlots()
+                if (slots.isNotEmpty()) {
+                    put("reminderHour", slots.first().hour)
+                    put("reminderMinute", slots.first().minute)
+                    put("reminderTimes", JSONArray(slots.map { it.storageKey }))
+                } else {
+                    put("reminderHour", JSONObject.NULL)
+                    put("reminderMinute", JSONObject.NULL)
+                    put("reminderTimes", JSONArray())
+                }
                 put("isArchived", habit.isArchived)
                 put("createdAt", DateTimeFormatter.ISO_INSTANT.format(Instant.ofEpochMilli(habit.createdAt)))
                 put("sortOrder", habit.sortOrder)

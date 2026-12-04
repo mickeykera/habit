@@ -36,17 +36,27 @@ class ReminderReceiver : BroadcastReceiver() {
                 when (intent.action) {
                     ReminderScheduler.ACTION_HABIT_REMINDER -> {
                         val habitId = intent.getStringExtra(ReminderScheduler.EXTRA_HABIT_ID) ?: return@launch
+                        val slotHour = intent.getIntExtra(ReminderScheduler.EXTRA_REMINDER_HOUR, -1)
+                        val slotMinute = intent.getIntExtra(ReminderScheduler.EXTRA_REMINDER_MINUTE, -1)
                         val habit = dao.getHabitById(habitId) ?: return@launch
-                        if (habit.isArchived || habit.reminderHour == null || habit.reminderMinute == null) {
+                        val slots = habit.getReminderSlots()
+                        if (habit.isArchived || slots.isEmpty()) {
+                            return@launch
+                        }
+                        if (slotHour >= 0 && slotMinute >= 0 &&
+                            slots.none { it.hour == slotHour && it.minute == slotMinute }
+                        ) {
+                            ReminderScheduler.scheduleHabitReminder(appContext, habit)
                             return@launch
                         }
 
                         if (habit.isScheduledOn(zeroBasedWeekday)) {
                             val log = dao.getLog(habit.id, todayString)
                             if (log?.isCompleted != true) {
+                                val notifKey = "${habit.id}_${slotHour}_${slotMinute}"
                                 postNotification(
                                     context = appContext,
-                                    notificationId = habit.id.hashCode().absoluteValue + 100,
+                                    notificationId = (notifKey.hashCode().absoluteValue % 800_000) + 100,
                                     title = "HabitTracker",
                                     body = "Time for: ${habit.title}"
                                 )

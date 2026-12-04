@@ -373,9 +373,11 @@ struct SettingsView: View {
                                     .font(.hostGrotesk(.medium, size: 15))
                                 HStack(spacing: 4) {
                                     Text(habit.type == .quit ? "Quit Habit" : "Build Habit")
-                                    if let rTime = habit.reminderTime {
+                                    let slots = habit.reminderTimes
+                                    if !slots.isEmpty {
                                         Text("·")
-                                        Text(rTime, style: .time)
+                                        Text(slots.map(\.formattedDisplay).joined(separator: ", "))
+                                            .lineLimit(1)
                                     }
                                 }
                                 .font(.hostGrotesk(.regular, size: 11))
@@ -492,6 +494,8 @@ struct SettingsView: View {
 
                     if dailyReminderEnabled {
                         DatePicker("Time", selection: reminderTime, displayedComponents: .hourAndMinute)
+                            .datePickerStyle(.wheel)
+                            .labelsHidden()
                     }
                 }
             }
@@ -622,16 +626,15 @@ struct SettingsView: View {
 
     private func syncHabitToCloud(_ habit: Habit) {
         guard syncService.isConfigured else { return }
-        let cal = Calendar.current
-        let rHour = habit.reminderTime.map { cal.component(.hour, from: $0) }
-        let rMin = habit.reminderTime.map { cal.component(.minute, from: $0) }
+        let slots = habit.reminderTimes
         let dto = CloudHabitDTO(
             id: habit.id,
             title: habit.title,
             typeRaw: habit.typeRawValue,
             scheduleDays: habit.scheduleDays,
-            reminderHour: rHour,
-            reminderMinute: rMin,
+            reminderHour: slots.first?.hour,
+            reminderMinute: slots.first?.minute,
+            reminderTimes: slots.map(\.storageKey),
             sortOrder: habit.sortOrder,
             isArchived: habit.isArchived
         )

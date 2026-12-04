@@ -22,50 +22,75 @@ enum ReminderManager {
         let title = habit.title
         let scheduleDays = habit.scheduleDays
         let isArchived = habit.isArchived
-        let reminderTime = habit.reminderTime
-
-        removeNotifications(for: habitID)
-        guard !isArchived, let reminderTime else { return }
-
-        let calendar = Calendar.current
-        let hour = calendar.component(.hour, from: reminderTime)
-        let minute = calendar.component(.minute, from: reminderTime)
-        let daysToSchedule = scheduleDays.isEmpty ? Array(0..<7) : scheduleDays
+        let times = habit.reminderTimes
 
         Task {
+            await removeNotificationsAsync(for: habitID)
+            guard !isArchived, !times.isEmpty else { return }
             guard await requestPermission() else { return }
+
             let center = UNUserNotificationCenter.current()
+            let isEveryDay = scheduleDays.isEmpty || scheduleDays.count == 7
 
-            for day in daysToSchedule {
-                var dateComponents = DateComponents()
-                dateComponents.weekday = day + 1 // 1 = Sunday ... 7 = Saturday
-                dateComponents.hour = hour
-                dateComponents.minute = minute
-
-                let trigger = UNCalendarNotificationTrigger(
-                    dateMatching: dateComponents,
-                    repeats: true
-                )
-
+            for slot in times {
+                let slotKey = String(format: "%02d%02d", slot.hour, slot.minute)
                 let content = UNMutableNotificationContent()
                 content.title = "HabitTracker"
                 content.body = "Time for: \(title)"
                 content.sound = .default
 
-                let request = UNNotificationRequest(
-                    identifier: "\(habitID.uuidString)-\(day)",
-                    content: content,
-                    trigger: trigger
-                )
-                try? await center.add(request)
+                if isEveryDay {
+                    var dateComponents = DateComponents()
+                    dateComponents.hour = slot.hour
+                    dateComponents.minute = slot.minute
+
+                    let trigger = UNCalendarNotificationTrigger(
+                        dateMatching: dateComponents,
+                        repeats: true
+                    )
+                    let request = UNNotificationRequest(
+                        identifier: "\(habitID.uuidString)-daily-\(slotKey)",
+                        content: content,
+                        trigger: trigger
+                    )
+                    try? await center.add(request)
+                } else {
+                    for day in scheduleDays {
+                        var dateComponents = DateComponents()
+                        dateComponents.weekday = day + 1 // 1 = Sunday ... 7 = Saturday
+                        dateComponents.hour = slot.hour
+                        dateComponents.minute = slot.minute
+
+                        let trigger = UNCalendarNotificationTrigger(
+                            dateMatching: dateComponents,
+                            repeats: true
+                        )
+                        let request = UNNotificationRequest(
+                            identifier: "\(habitID.uuidString)-\(day)-\(slotKey)",
+                            content: content,
+                            trigger: trigger
+                        )
+                        try? await center.add(request)
+                    }
+                }
             }
         }
     }
 
     static func removeNotifications(for habitID: UUID) {
+        Task {
+            await removeNotificationsAsync(for: habitID)
+        }
+    }
+
+    private static func removeNotificationsAsync(for habitID: UUID) async {
         let center = UNUserNotificationCenter.current()
-        let ids = (0..<7).map { "\(habitID.uuidString)-\($0)" }
-        center.removePendingNotificationRequests(withIdentifiers: ids)
+        let prefix = "\(habitID.uuidString)-"
+        let pending = await center.pendingNotificationRequests()
+        let matching = pending.map(\.identifier).filter { $0.hasPrefix(prefix) }
+        if !matching.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: matching)
+        }
     }
 
     static func removeAllHabitNotifications(for habits: [Habit]) {

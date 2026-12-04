@@ -73,12 +73,13 @@ struct HabitRowView: View {
                                 .clipShape(Capsule())
                         }
 
-                        if let reminderTime = habit.reminderTime {
+                        let times = habit.reminderTimes
+                        if let firstTime = times.first {
                             HStack(spacing: 3) {
-                                Image(systemName: "bell.fill")
+                                Image(systemName: times.count > 1 ? "bell.badge.fill" : "bell.fill")
                                     .font(.system(size: 9))
                                     .foregroundStyle(Color.cobaltBlue)
-                                Text(reminderTime, style: .time)
+                                Text(firstTime.formattedDisplay + (times.count > 1 ? " · \(times.count)×" : ""))
                                     .font(.hostGrotesk(.medium, size: 10))
                                     .monospacedDigit()
                                     .foregroundStyle(Color.secondaryText)

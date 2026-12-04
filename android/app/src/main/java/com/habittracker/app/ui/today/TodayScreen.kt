@@ -362,7 +362,8 @@ fun TodayScreen(
                                     }
                                 }
 
-                                if (habit.reminderHour != null && habit.reminderMinute != null) {
+                                val reminderSlots = habit.getReminderSlots()
+                                if (reminderSlots.isNotEmpty()) {
                                     Row(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(8.dp))
@@ -379,13 +380,15 @@ fun TodayScreen(
                                             modifier = Modifier.size(10.dp)
                                         )
                                         Spacer(modifier = Modifier.size(3.dp))
+                                        val firstSlot = reminderSlots.first()
+                                        val label = String.format(
+                                            java.util.Locale.getDefault(),
+                                            "%02d:%02d",
+                                            firstSlot.hour,
+                                            firstSlot.minute
+                                        ) + if (reminderSlots.size > 1) " · ${reminderSlots.size}×" else ""
                                         Text(
-                                            text = String.format(
-                                                java.util.Locale.getDefault(),
-                                                "%02d:%02d",
-                                                habit.reminderHour,
-                                                habit.reminderMinute
-                                            ),
+                                            text = label,
                                             fontSize = 10.sp,
                                             fontFamily = FontFamily.Monospace,
                                             color = SecondaryText
@@ -422,14 +425,15 @@ fun TodayScreen(
         AddHabitDialog(
             existingHabit = habitToEdit,
             onDismiss = { editingHabit = null },
-            onSave = { title, type, days, rHour, rMin ->
+            onSave = { title, type, days, slots ->
                 scope.launch {
                     val updated = habitToEdit.copy(
                         title = title,
                         type = type.value,
                         scheduleDays = days.joinToString(","),
-                        reminderHour = rHour,
-                        reminderMinute = rMin
+                        reminderHour = slots.firstOrNull()?.hour,
+                        reminderMinute = slots.firstOrNull()?.minute,
+                        reminderTimes = Habit.serializeReminderSlots(slots)
                     )
                     habitDao.updateHabit(updated)
                     ReminderScheduler.scheduleHabitReminder(context, updated)

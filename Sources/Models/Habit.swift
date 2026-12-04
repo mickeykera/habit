@@ -15,6 +15,65 @@ enum HabitType: String, Codable, CaseIterable, Sendable {
     }
 }
 
+// MARK: - HabitReminderTime
+
+struct HabitReminderTime: Hashable, Comparable, Identifiable, Sendable {
+    let hour: Int
+    let minute: Int
+
+    var id: String { storageKey }
+
+    var storageKey: String {
+        String(format: "%02d:%02d", hour, minute)
+    }
+
+    var date: Date {
+        var components = DateComponents()
+        components.hour = hour
+        components.minute = minute
+        return Calendar.current.date(from: components) ?? .now
+    }
+
+    var formattedDisplay: String {
+        let formatter = DateFormatter()
+        formatter.timeStyle = .short
+        formatter.dateStyle = .none
+        return formatter.string(from: date)
+    }
+
+    static func < (lhs: HabitReminderTime, rhs: HabitReminderTime) -> Bool {
+        lhs.hour != rhs.hour ? lhs.hour < rhs.hour : lhs.minute < rhs.minute
+    }
+
+    static func from(date: Date) -> HabitReminderTime {
+        let comps = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return HabitReminderTime(hour: comps.hour ?? 9, minute: comps.minute ?? 0)
+    }
+
+    static func parseList(storage: String?, fallbackHour: Int? = nil, fallbackMinute: Int? = nil) -> [HabitReminderTime] {
+        var unique = Set<HabitReminderTime>()
+        if let storage, !storage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            for token in storage.split(separator: ",") {
+                let parts = token.trimmingCharacters(in: .whitespaces).split(separator: ":")
+                if parts.count == 2,
+                   let h = Int(parts[0]), (0...23).contains(h),
+                   let m = Int(parts[1]), (0...59).contains(m) {
+                    unique.insert(HabitReminderTime(hour: h, minute: m))
+                }
+            }
+        }
+        if unique.isEmpty, let h = fallbackHour, let m = fallbackMinute,
+           (0...23).contains(h), (0...59).contains(m) {
+            unique.insert(HabitReminderTime(hour: h, minute: m))
+        }
+        return unique.sorted()
+    }
+
+    static func serialize(_ times: [HabitReminderTime]) -> String {
+        Set(times).sorted().map(\.storageKey).joined(separator: ",")
+    }
+}
+
 // MARK: - Habit
 
 @Model
@@ -30,6 +89,7 @@ final class Habit {
     var scheduleDays: [Int]
 
     var reminderTime: Date?
+    var reminderTimesStorage: String = ""
     var isArchived: Bool
     var createdAt: Date
     var sortOrder: Int
@@ -38,6 +98,21 @@ final class Habit {
     var logs: [HabitLog]
 
     // MARK: Computed
+
+    var reminderTimes: [HabitReminderTime] {
+        get {
+            var parsed = HabitReminderTime.parseList(storage: reminderTimesStorage)
+            if parsed.isEmpty, let legacy = reminderTime {
+                parsed = [HabitReminderTime.from(date: legacy)]
+            }
+            return parsed
+        }
+        set {
+            let sorted = Set(newValue).sorted()
+            reminderTimesStorage = HabitReminderTime.serialize(sorted)
+            reminderTime = sorted.first?.date
+        }
+    }
 
     var type: HabitType {
         get { HabitType(rawValue: typeRawValue) ?? .build }
@@ -77,6 +152,7 @@ final class Habit {
         type: HabitType = .build,
         scheduleDays: [Int] = [],
         reminderTime: Date? = nil,
+        reminderTimes: [HabitReminderTime] = [],
         isArchived: Bool = false,
         createdAt: Date = .now,
         sortOrder: Int = 0,
@@ -86,7 +162,11 @@ final class Habit {
         self.title = title
         self.typeRawValue = type.rawValue
         self.scheduleDays = scheduleDays
-        self.reminderTime = reminderTime
+        let resolvedTimes = !reminderTimes.isEmpty
+            ? Set(reminderTimes).sorted()
+            : (reminderTime.map { [HabitReminderTime.from(date: $0)] } ?? [])
+        self.reminderTime = resolvedTimes.first?.date ?? reminderTime
+        self.reminderTimesStorage = HabitReminderTime.serialize(resolvedTimes)
         self.isArchived = isArchived
         self.createdAt = createdAt
         self.sortOrder = sortOrder
