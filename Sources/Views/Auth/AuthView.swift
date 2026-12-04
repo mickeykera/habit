@@ -10,6 +10,7 @@ struct AuthView: View {
     @State private var isSignUp: Bool = false
     @State private var email: String = ""
     @State private var password: String = ""
+    @State private var showPassword: Bool = false
     @State private var displayName: String = ""
     @State private var errorMessage: String? = nil
     @State private var isLoading: Bool = false
@@ -125,8 +126,10 @@ struct AuthView: View {
                                     .font(.hostGrotesk(.medium, size: 12))
                                     .foregroundStyle(Color.secondaryText)
 
-                                TextField("e.g. Alex Rivera", text: $displayName)
+                                TextField("", text: $displayName, prompt: Text("e.g. Alex Rivera").foregroundStyle(Color.mutedText))
                                     .font(.hostGrotesk(.regular, size: 15))
+                                    .foregroundStyle(Color.primaryText)
+                                    .tint(Color.cobaltBlue)
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 12)
                                     .background(Color.pageGround)
@@ -140,8 +143,10 @@ struct AuthView: View {
                                 .font(.hostGrotesk(.medium, size: 12))
                                 .foregroundStyle(Color.secondaryText)
 
-                            TextField("name@example.com", text: $email)
+                            TextField("", text: $email, prompt: Text("name@example.com").foregroundStyle(Color.mutedText))
                                 .font(.hostGrotesk(.regular, size: 15))
+                                .foregroundStyle(Color.primaryText)
+                                .tint(Color.cobaltBlue)
                                 .keyboardType(.emailAddress)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
@@ -157,13 +162,34 @@ struct AuthView: View {
                                 .font(.hostGrotesk(.medium, size: 12))
                                 .foregroundStyle(Color.secondaryText)
 
-                            SecureField("••••••••", text: $password)
+                            HStack(spacing: 8) {
+                                Group {
+                                    if showPassword {
+                                        TextField("", text: $password, prompt: Text("Password").foregroundStyle(Color.mutedText))
+                                    } else {
+                                        SecureField("", text: $password, prompt: Text("Password").foregroundStyle(Color.mutedText))
+                                    }
+                                }
                                 .font(.system(size: 15))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 12)
-                                .background(Color.pageGround)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.hairline, lineWidth: 1))
+                                .foregroundStyle(Color.primaryText)
+                                .tint(Color.cobaltBlue)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+
+                                Button {
+                                    showPassword.toggle()
+                                } label: {
+                                    Image(systemName: showPassword ? "eye.slash.fill" : "eye.fill")
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(Color.mutedText)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                            .background(Color.pageGround)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.hairline, lineWidth: 1))
                         }
 
                         Spacer().frame(height: 4)
@@ -227,6 +253,7 @@ struct AuthView: View {
             }
         }
         .background(Color.pageGround.ignoresSafeArea())
+        .preferredColorScheme(.light)
         .onChange(of: syncService.isAuthenticated) { _, isAuth in
             if isAuth {
                 dismiss()

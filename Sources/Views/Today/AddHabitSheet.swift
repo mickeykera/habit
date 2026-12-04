@@ -40,8 +40,10 @@ struct AddHabitSheet: View {
                             .font(.hostGrotesk(.medium, size: 13))
                             .foregroundStyle(Color.mutedText)
 
-                        TextField("e.g., Read 20 minutes", text: $title)
+                        TextField("", text: $title, prompt: Text("e.g., Read 20 minutes").foregroundStyle(Color.mutedText))
                             .font(.hostGrotesk(.regular, size: 16))
+                            .foregroundStyle(Color.primaryText)
+                            .tint(Color.cobaltBlue)
                             .padding(14)
                             .background(Color.cardSurface)
                             .clipShape(RoundedRectangle(cornerRadius: 8))

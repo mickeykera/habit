@@ -338,8 +338,10 @@ struct FriendsView: View {
                         .foregroundStyle(Color.mutedText)
 
                     HStack {
-                        TextField("6-character code", text: $friendCodeInput)
+                        TextField("", text: $friendCodeInput, prompt: Text("6-character code").foregroundStyle(Color.mutedText))
                             .font(.hostGrotesk(.regular, size: 16))
+                            .foregroundStyle(Color.primaryText)
+                            .tint(Color.cobaltBlue)
                             .textInputAutocapitalization(.characters)
                             .autocorrectionDisabled()
 
