@@ -69,6 +69,8 @@ import com.habittracker.app.ui.components.HairlineDivider
 import com.habittracker.app.ui.components.InverseBadge
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 enum class TodayFilter(val label: String) {
     ALL("All"),
@@ -206,16 +208,20 @@ fun TodayScreen(
                 }
             }
 
-            // Center: Today Title + Count
+            // Center: Today Title + Selected Date + Count
+            val isTodaySelected = selectedDate == LocalDate.now()
+            val selectedDateLabel = remember(selectedDate) {
+                selectedDate.format(DateTimeFormatter.ofPattern("EEEE, MMM dd", Locale.getDefault()))
+            }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "Today",
-                    fontSize = 20.sp,
+                    text = if (isTodaySelected) "Today" else selectedDateLabel,
+                    fontSize = if (isTodaySelected) 20.sp else 17.sp,
                     fontWeight = FontWeight.Medium,
                     color = PrimaryText
                 )
                 Text(
-                    text = "$completedCount / ${scheduledHabits.size}",
+                    text = if (isTodaySelected) "$selectedDateLabel · $completedCount / ${scheduledHabits.size}" else "$completedCount / ${scheduledHabits.size}",
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
                     color = CobaltBlue

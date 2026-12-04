@@ -46,8 +46,8 @@ fun WeekStrip(
 ) {
     val dayLabels = listOf("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
 
-    // Find the Monday of current selected week
-    val currentZeroBasedDay = (selectedDate.dayOfWeek.value + 5) % 7 // Monday = 0
+    // Find the Monday of current selected week (DayOfWeek.value: 1=Mon..7=Sun)
+    val currentZeroBasedDay = selectedDate.dayOfWeek.value - 1 // Monday = 0 .. Sunday = 6
     val monday = selectedDate.minusDays(currentZeroBasedDay.toLong())
     val weekDates = (0..6).map { monday.plusDays(it.toLong()) }
     val today = LocalDate.now()

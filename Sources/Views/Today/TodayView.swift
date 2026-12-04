@@ -45,6 +45,12 @@ struct TodayView: View {
         }.count
     }
 
+    private var selectedDateLabel: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEEE, MMM dd"
+        return formatter.string(from: selectedDate)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Top Bar
@@ -84,13 +90,14 @@ struct TodayView: View {
 
                 Spacer()
 
-                // Center: Today title
+                // Center: Today title + selected date
+                let isTodaySelected = Calendar.current.isDateInToday(selectedDate)
                 VStack(spacing: 2) {
-                    Text("Today")
-                        .font(.hostGrotesk(.medium, size: 22))
+                    Text(isTodaySelected ? "Today" : selectedDateLabel)
+                        .font(.hostGrotesk(.medium, size: isTodaySelected ? 22 : 18))
                         .foregroundStyle(Color.primaryText)
 
-                    Text("\(completedCount) / \(scheduledHabits.count)")
+                    Text(isTodaySelected ? "\(selectedDateLabel) · \(completedCount) / \(scheduledHabits.count)" : "\(completedCount) / \(scheduledHabits.count)")
                         .font(.hostGrotesk(.medium, size: 12))
                         .monospacedDigit()
                         .foregroundStyle(Color.cobaltBlue)
