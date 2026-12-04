@@ -12,6 +12,8 @@ final class HabitLog {
 
     /// For quit habits — indicates a slip was logged on this day.
     var isSlip: Bool
+    var progressValue: Int = 0
+    var memo: String = ""
 
     var habit: Habit?
 
@@ -22,12 +24,16 @@ final class HabitLog {
         date: Date = .now,
         isCompleted: Bool = false,
         isSlip: Bool = false,
+        progressValue: Int = 0,
+        memo: String = "",
         habit: Habit? = nil
     ) {
         self.id = id
         self.date = Calendar.current.startOfDay(for: date)
         self.isCompleted = isCompleted
         self.isSlip = isSlip
+        self.progressValue = progressValue
+        self.memo = memo
         self.habit = habit
     }
 

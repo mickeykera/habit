@@ -18,15 +18,26 @@ struct TodayView: View {
 
     @State private var selectedDate: Date = Calendar.current.startOfDay(for: .now)
     @State private var selectedFilter: TodayFilter = .all
+    @State private var selectedGroup: String = "All"
     @State private var showAddSheet = false
     @State private var editingHabit: Habit?
+    @State private var memoPromptLog: HabitLog?
+    @State private var memoPromptHabitTitle: String = ""
+    @State private var memoDraft: String = ""
+    @State private var showMemoAlert: Bool = false
+    @AppStorage("checkInMethod") private var checkInMethod: String = "tap"
+
+    private var availableGroups: [String] {
+        let groups = Array(Set(habits.map { $0.groupName.isEmpty ? "General" : $0.groupName })).sorted()
+        return groups.count > 1 ? ["All"] + groups : []
+    }
 
     private var scheduledHabits: [Habit] {
-        let calendar = Calendar.current
-        let weekday = calendar.component(.weekday, from: selectedDate) - 1 // 0=Sun..6=Sat
         return habits.filter { habit in
-            let isScheduledToday = habit.scheduleDays.isEmpty || habit.scheduleDays.contains(weekday)
-            guard isScheduledToday else { return false }
+            guard habit.isScheduled(on: selectedDate) else { return false }
+            if selectedGroup != "All" && (habit.groupName.isEmpty ? "General" : habit.groupName) != selectedGroup {
+                return false
+            }
 
             switch selectedFilter {
             case .all:
@@ -124,6 +135,43 @@ struct TodayView: View {
             WeekStripView(selectedDate: $selectedDate)
                 .padding(.bottom, 4)
 
+            if !availableGroups.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(availableGroups, id: \.self) { grp in
+                            let isSel = selectedGroup == grp
+                            Button {
+                                selectedGroup = grp
+                            } label: {
+                                Text(grp)
+                                    .font(.hostGrotesk(isSel ? .semibold : .medium, size: 12))
+                                    .foregroundStyle(isSel ? Color.cobaltLabel : Color.primaryText)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 5)
+                                    .background(isSel ? Color.cobaltBlue : Color.cardSurface)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+                }
+            }
+
+            if checkInMethod == "swipe" && !scheduledHabits.isEmpty {
+                HStack(spacing: 4) {
+                    Image(systemName: "hand.draw")
+                        .font(.system(size: 11))
+                    Text("Swipe a habit card to check in · Tap to edit")
+                        .font(.hostGrotesk(.regular, size: 11))
+                }
+                .foregroundStyle(Color.mutedText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 4)
+            }
+
             // Habit List or Empty State
             if scheduledHabits.isEmpty {
                 Spacer()
@@ -156,6 +204,7 @@ struct TodayView: View {
                                 habit: habit,
                                 date: selectedDate,
                                 log: logFor(habit: habit),
+                                checkInMethod: checkInMethod,
                                 onToggle: {
                                     toggleCompletion(for: habit)
                                 },
@@ -184,6 +233,17 @@ struct TodayView: View {
         .sheet(item: $editingHabit) { habit in
             AddHabitSheet(habit: habit)
         }
+        .alert("Memo · \(memoPromptHabitTitle)", isPresented: $showMemoAlert) {
+            TextField("Note after completion (optional)", text: $memoDraft)
+            Button("Save Note") {
+                if let log = memoPromptLog {
+                    log.memo = memoDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    try? modelContext.save()
+                    LocalJSONStore.save(modelContext: modelContext)
+                }
+            }
+            Button("Skip", role: .cancel) {}
+        }
     }
 
     // MARK: - Helpers
@@ -196,20 +256,50 @@ struct TodayView: View {
     }
 
     private func toggleCompletion(for habit: Habit) {
-        let isCurrentlyDone = logFor(habit: habit)?.isCompleted ?? false
+        let existing = logFor(habit: habit)
+        let isCurrentlyDone = existing?.isCompleted ?? false
+        let target = max(1, habit.targetValue)
         withAnimation(.snappySpring) {
-            HabitLog.toggleLog(
-                for: habit,
-                on: selectedDate,
-                context: modelContext
-            )
+            if target > 1, habit.type == .build {
+                if let existing {
+                    if existing.isCompleted {
+                        existing.progressValue = 0
+                        existing.isCompleted = false
+                    } else {
+                        existing.progressValue += 1
+                        existing.isCompleted = existing.progressValue >= target
+                    }
+                } else {
+                    let newLog = HabitLog(
+                        date: selectedDate,
+                        isCompleted: 1 >= target,
+                        isSlip: false,
+                        progressValue: 1,
+                        habit: habit
+                    )
+                    modelContext.insert(newLog)
+                }
+            } else {
+                HabitLog.toggleLog(
+                    for: habit,
+                    on: selectedDate,
+                    context: modelContext
+                )
+            }
         }
         try? modelContext.save()
         LocalJSONStore.save(modelContext: modelContext)
-        if !isCurrentlyDone {
+        let updatedLog = logFor(habit: habit)
+        if !isCurrentlyDone, updatedLog?.isCompleted == true {
             FirebaseAnalyticsHelper.logHabitCompleted(habitType: habit.title)
         }
-        if let updatedLog = logFor(habit: habit) {
+        if habit.memoAfterCompletion, let updatedLog, updatedLog.isCompleted {
+            memoPromptLog = updatedLog
+            memoPromptHabitTitle = habit.title
+            memoDraft = updatedLog.memo
+            showMemoAlert = true
+        }
+        if let updatedLog {
             syncLogToCloud(updatedLog, habitId: habit.id)
         }
         autoSyncDailyStats()
@@ -226,7 +316,14 @@ struct TodayView: View {
         }
         try? modelContext.save()
         LocalJSONStore.save(modelContext: modelContext)
-        if let updatedLog = logFor(habit: habit) {
+        let updatedLog = logFor(habit: habit)
+        if habit.memoAfterCompletion, let updatedLog, updatedLog.isSlip {
+            memoPromptLog = updatedLog
+            memoPromptHabitTitle = habit.title
+            memoDraft = updatedLog.memo
+            showMemoAlert = true
+        }
+        if let updatedLog {
             syncLogToCloud(updatedLog, habitId: habit.id)
         }
         autoSyncDailyStats()

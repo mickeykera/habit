@@ -37,16 +37,35 @@ enum LocalJSONStore {
         let dailyReminderEnabled: Bool
         let dailyReminderHour: Int
         let dailyReminderMinute: Int
+        let checkInMethod: String?
+        let hasChosenCheckInMethod: Bool?
     }
 
     struct HabitPayload: Codable, Sendable {
         let id: String
         let title: String
+        let description: String?
+        let customIcon: String?
+        let groupName: String?
         let type: String
+        let goalPeriodType: String?
+        let goalPeriodDays: Int?
+        let targetValue: Int?
+        let unit: String?
+        let taskDaysMode: String?
         let scheduleDays: [Int]
+        let taskFrequencyCount: Int?
+        let monthDays: [Int]?
+        let timeRange: String?
         let reminderHour: Int?
         let reminderMinute: Int?
         let reminderTimes: [String]?
+        let reminderSoundName: String?
+        let memoAfterCompletion: Bool?
+        let chartType: String?
+        let termDays: Int?
+        let startDateString: String?
+        let endDateString: String?
         let isArchived: Bool
         let createdAt: String
         let sortOrder: Int
@@ -58,6 +77,8 @@ enum LocalJSONStore {
         let date: String
         let isCompleted: Bool
         let isSlip: Bool
+        let progressValue: Int?
+        let memo: String?
     }
 
     // MARK: - Save & Load
@@ -88,18 +109,37 @@ enum LocalJSONStore {
                         id: log.id.uuidString,
                         date: dateFormatter.string(from: log.date),
                         isCompleted: log.isCompleted,
-                        isSlip: log.isSlip
+                        isSlip: log.isSlip,
+                        progressValue: log.progressValue,
+                        memo: log.memo
                     )
                 }
 
             return HabitPayload(
                 id: habit.id.uuidString,
                 title: habit.title,
+                description: habit.habitDescription,
+                customIcon: habit.customIcon,
+                groupName: habit.groupName,
                 type: habit.typeRawValue,
+                goalPeriodType: habit.goalPeriodType,
+                goalPeriodDays: habit.goalPeriodDays,
+                targetValue: habit.targetValue,
+                unit: habit.unit,
+                taskDaysMode: habit.taskDaysMode,
                 scheduleDays: habit.scheduleDays,
+                taskFrequencyCount: habit.taskFrequencyCount,
+                monthDays: habit.monthDays,
+                timeRange: habit.timeRange,
                 reminderHour: rHour,
                 reminderMinute: rMin,
                 reminderTimes: rTimes,
+                reminderSoundName: habit.reminderSoundName,
+                memoAfterCompletion: habit.memoAfterCompletion,
+                chartType: habit.chartType,
+                termDays: habit.termDays,
+                startDateString: habit.startDate.map { dateFormatter.string(from: $0) } ?? "",
+                endDateString: habit.endDate.map { dateFormatter.string(from: $0) } ?? "",
                 isArchived: habit.isArchived,
                 createdAt: isoFormatter.string(from: habit.createdAt),
                 sortOrder: habit.sortOrder,
@@ -120,7 +160,9 @@ enum LocalJSONStore {
                 hapticsEnabled: defaults.object(forKey: "hapticsEnabled") as? Bool ?? true,
                 dailyReminderEnabled: defaults.bool(forKey: "dailyReminderEnabled"),
                 dailyReminderHour: defaults.object(forKey: "dailyReminderHour") as? Int ?? 9,
-                dailyReminderMinute: defaults.object(forKey: "dailyReminderMinute") as? Int ?? 0
+                dailyReminderMinute: defaults.object(forKey: "dailyReminderMinute") as? Int ?? 0,
+                checkInMethod: defaults.string(forKey: "checkInMethod") ?? "tap",
+                hasChosenCheckInMethod: defaults.bool(forKey: "hasChosenCheckInMethod")
             ),
             moods: [:],
             habits: habitPayloads
@@ -167,6 +209,12 @@ enum LocalJSONStore {
                 defaults.set(payload.preferences.dailyReminderEnabled, forKey: "dailyReminderEnabled")
                 defaults.set(payload.preferences.dailyReminderHour, forKey: "dailyReminderHour")
                 defaults.set(payload.preferences.dailyReminderMinute, forKey: "dailyReminderMinute")
+                if let method = payload.preferences.checkInMethod {
+                    defaults.set(method, forKey: "checkInMethod")
+                }
+                if let chosen = payload.preferences.hasChosenCheckInMethod {
+                    defaults.set(chosen, forKey: "hasChosenCheckInMethod")
+                }
                 if !payload.profile.displayName.isEmpty {
                     defaults.set(payload.profile.displayName, forKey: "displayName")
                 }
@@ -200,7 +248,9 @@ enum LocalJSONStore {
                             id: logDict["id"] as? String,
                             date: dateStr,
                             isCompleted: logDict["isCompleted"] as? Bool ?? false,
-                            isSlip: logDict["isSlip"] as? Bool ?? false
+                            isSlip: logDict["isSlip"] as? Bool ?? false,
+                            progressValue: logDict["progressValue"] as? Int,
+                            memo: logDict["memo"] as? String
                         )
                     )
                 }
@@ -209,11 +259,28 @@ enum LocalJSONStore {
                 HabitPayload(
                     id: idStr,
                     title: title,
+                    description: nil,
+                    customIcon: nil,
+                    groupName: nil,
                     type: typeStr,
+                    goalPeriodType: nil,
+                    goalPeriodDays: nil,
+                    targetValue: nil,
+                    unit: nil,
+                    taskDaysMode: nil,
                     scheduleDays: scheduleDays,
+                    taskFrequencyCount: nil,
+                    monthDays: nil,
+                    timeRange: nil,
                     reminderHour: nil,
                     reminderMinute: nil,
                     reminderTimes: nil,
+                    reminderSoundName: nil,
+                    memoAfterCompletion: nil,
+                    chartType: nil,
+                    termDays: nil,
+                    startDateString: nil,
+                    endDateString: nil,
                     isArchived: item["isArchived"] as? Bool ?? false,
                     createdAt: ISO8601DateFormatter().string(from: .now),
                     sortOrder: index,
@@ -256,13 +323,33 @@ enum LocalJSONStore {
                 fallbackMinute: item.reminderMinute
             )
             let createdDate = isoFormatter.date(from: item.createdAt) ?? .now
+            let parsedStart = item.startDateString.flatMap { $0.isEmpty ? nil : shortFormatter.date(from: $0) }
+            let parsedEnd = item.endDateString.flatMap { $0.isEmpty ? nil : shortFormatter.date(from: $0) }
+            let resolvedMode = item.taskDaysMode ?? (item.scheduleDays.isEmpty ? "everyday" : "weekdays")
 
             let targetHabit: Habit
             if let existing = existingById[habitUUID] {
                 existing.title = item.title
+                existing.habitDescription = item.description ?? ""
+                existing.customIcon = item.customIcon ?? ""
+                existing.groupName = item.groupName ?? "General"
                 existing.type = type
+                existing.goalPeriodType = item.goalPeriodType ?? "day"
+                existing.goalPeriodDays = max(1, item.goalPeriodDays ?? 1)
+                existing.targetValue = max(1, item.targetValue ?? 1)
+                existing.unit = item.unit ?? "times"
+                existing.taskDaysMode = resolvedMode
                 existing.scheduleDays = item.scheduleDays
+                existing.taskFrequencyCount = max(1, item.taskFrequencyCount ?? 1)
+                existing.monthDays = item.monthDays ?? []
+                existing.timeRange = item.timeRange ?? "anytime"
                 existing.reminderTimes = parsedReminders
+                existing.reminderSoundName = item.reminderSoundName ?? "Default"
+                existing.memoAfterCompletion = item.memoAfterCompletion ?? false
+                existing.chartType = item.chartType ?? "bar"
+                existing.termDays = max(0, item.termDays ?? 0)
+                existing.startDate = parsedStart
+                existing.endDate = parsedEnd
                 existing.isArchived = item.isArchived
                 existing.sortOrder = item.sortOrder
                 targetHabit = existing
@@ -270,10 +357,27 @@ enum LocalJSONStore {
                 let inserted = Habit(
                     id: habitUUID,
                     title: item.title,
+                    habitDescription: item.description ?? "",
+                    customIcon: item.customIcon ?? "",
+                    groupName: item.groupName ?? "General",
                     type: type,
+                    goalPeriodType: item.goalPeriodType ?? "day",
+                    goalPeriodDays: item.goalPeriodDays ?? 1,
+                    targetValue: item.targetValue ?? 1,
+                    unit: item.unit ?? "times",
+                    taskDaysMode: resolvedMode,
                     scheduleDays: item.scheduleDays,
+                    taskFrequencyCount: item.taskFrequencyCount ?? 1,
+                    monthDays: item.monthDays ?? [],
+                    timeRange: item.timeRange ?? "anytime",
                     reminderTime: parsedReminders.first?.date,
                     reminderTimes: parsedReminders,
+                    reminderSoundName: item.reminderSoundName ?? "Default",
+                    memoAfterCompletion: item.memoAfterCompletion ?? false,
+                    chartType: item.chartType ?? "bar",
+                    termDays: item.termDays ?? 0,
+                    startDate: parsedStart,
+                    endDate: parsedEnd,
                     isArchived: item.isArchived,
                     createdAt: createdDate,
                     sortOrder: item.sortOrder
@@ -292,6 +396,8 @@ enum LocalJSONStore {
                 if let existingLog = targetHabit.logs.first(where: { Calendar.current.isDate($0.date, inSameDayAs: day) }) {
                     existingLog.isCompleted = logItem.isCompleted
                     existingLog.isSlip = logItem.isSlip
+                    existingLog.progressValue = logItem.progressValue ?? 0
+                    existingLog.memo = logItem.memo ?? ""
                 } else {
                     let logUUID = logItem.id.flatMap(UUID.init(uuidString:)) ?? UUID()
                     let newLog = HabitLog(
@@ -299,6 +405,8 @@ enum LocalJSONStore {
                         date: day,
                         isCompleted: logItem.isCompleted,
                         isSlip: logItem.isSlip,
+                        progressValue: logItem.progressValue ?? 0,
+                        memo: logItem.memo ?? "",
                         habit: targetHabit
                     )
                     modelContext.insert(newLog)

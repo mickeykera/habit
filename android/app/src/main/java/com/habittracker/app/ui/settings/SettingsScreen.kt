@@ -134,6 +134,7 @@ fun SettingsScreen(
 
     val prefs = remember { context.getSharedPreferences("habit_tracker_prefs", Context.MODE_PRIVATE) }
     var hapticsEnabled by remember { mutableStateOf(prefs.getBoolean("haptics_enabled", true)) }
+    var checkInMethod by remember { mutableStateOf(prefs.getString("check_in_method", "tap") ?: "tap") }
     var dailyReminderEnabled by remember { mutableStateOf(prefs.getBoolean("daily_reminder_enabled", false)) }
     var dailyReminderHour by remember { mutableIntStateOf(prefs.getInt("daily_reminder_hour", 9)) }
     var dailyReminderMinute by remember { mutableIntStateOf(prefs.getInt("daily_reminder_minute", 0)) }
@@ -657,6 +658,44 @@ fun SettingsScreen(
                         )
                     }
                     Spacer(modifier = Modifier.height(12.dp))
+                    Text("Check-In Method", fontSize = 14.sp, color = PrimaryText)
+                    Text("Choose how habits check in on the Today screen.", fontSize = 12.sp, color = MutedText)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .background(CardSurface)
+                            .padding(4.dp)
+                    ) {
+                        listOf("tap" to "Tap", "swipe" to "Swipe").forEach { (key, label) ->
+                            val isSelected = checkInMethod == key
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) CobaltBlue else Color.Transparent)
+                                    .clickable {
+                                        checkInMethod = key
+                                        prefs.edit()
+                                            .putString("check_in_method", key)
+                                            .putBoolean("has_chosen_check_in_method", true)
+                                            .apply()
+                                        scope.launch { LocalJsonStore.save(context, habitDao) }
+                                    }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (isSelected) CobaltLabel else PrimaryText,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1059,17 +1098,10 @@ fun SettingsScreen(
     editingHabit?.let { habitToEdit ->
         AddHabitDialog(
             existingHabit = habitToEdit,
+            existingGroups = allHabits.map { it.groupName }.distinct(),
             onDismiss = { editingHabit = null },
-            onSave = { title, type, days, slots ->
+            onSave = { updated ->
                 scope.launch {
-                    val updated = habitToEdit.copy(
-                        title = title,
-                        type = type.value,
-                        scheduleDays = days.joinToString(","),
-                        reminderHour = slots.firstOrNull()?.hour,
-                        reminderMinute = slots.firstOrNull()?.minute,
-                        reminderTimes = Habit.serializeReminderSlots(slots)
-                    )
                     habitDao.updateHabit(updated)
                     ReminderScheduler.scheduleHabitReminder(context, updated)
                     LocalJsonStore.save(context, habitDao)

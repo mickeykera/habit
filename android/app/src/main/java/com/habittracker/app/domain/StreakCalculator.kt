@@ -39,9 +39,7 @@ object StreakCalculator {
                 return streak
             }
 
-            val zeroBasedWeekday = currentDate.dayOfWeek.value % 7 // 0=Sun..6=Sat
-
-            if (habit.isScheduledOn(zeroBasedWeekday)) {
+            if (habit.isScheduledOnDate(currentDate)) {
                 val dateStr = currentDate.toString()
                 val log = logsByDate[dateStr]
 

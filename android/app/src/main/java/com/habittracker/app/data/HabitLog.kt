@@ -26,5 +26,7 @@ data class HabitLog(
     val habitId: String,
     val dateString: String, // YYYY-MM-DD format normalized
     val isCompleted: Boolean = false,
-    val isSlip: Boolean = false
+    val isSlip: Boolean = false,
+    val progressValue: Int = 0,
+    val memo: String = ""
 )

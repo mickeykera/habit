@@ -96,6 +96,12 @@ object LocalJsonStore {
                     if (prefObj.has("dailyReminderMinute")) {
                         editor.putInt("daily_reminder_minute", prefObj.optInt("dailyReminderMinute", 0))
                     }
+                    if (prefObj.has("checkInMethod")) {
+                        editor.putString("check_in_method", prefObj.optString("checkInMethod", "tap"))
+                    }
+                    if (prefObj.has("hasChosenCheckInMethod")) {
+                        editor.putBoolean("has_chosen_check_in_method", prefObj.optBoolean("hasChosenCheckInMethod", false))
+                    }
                 }
                 root.optJSONObject("moods")?.let { moodsObj ->
                     val keys = moodsObj.keys()
@@ -149,14 +155,43 @@ object LocalJsonStore {
                 try { Instant.parse(it).toEpochMilli() } catch (_: Exception) { null }
             } ?: System.currentTimeMillis()
 
+            val monthDaysList = mutableListOf<Int>()
+            val monthArr = obj.optJSONArray("monthDays")
+            if (monthArr != null) {
+                for (j in 0 until monthArr.length()) {
+                    monthDaysList.add(monthArr.optInt(j))
+                }
+            }
+            val monthDaysStr = monthDaysList.distinct().sorted().joinToString(",")
+            val resolvedTaskMode = obj.optString("taskDaysMode", "").takeIf { it.isNotBlank() }
+                ?: if (scheduleDaysList.isNotEmpty()) "weekdays" else "everyday"
+
             val habit = Habit(
                 id = id,
                 title = title,
+                description = obj.optString("description", ""),
+                customIcon = obj.optString("customIcon", ""),
+                groupName = obj.optString("groupName", "General").ifBlank { "General" },
                 type = type,
+                goalPeriodType = obj.optString("goalPeriodType", "day").ifBlank { "day" },
+                goalPeriodDays = maxOf(1, obj.optInt("goalPeriodDays", 1)),
+                targetValue = maxOf(1, obj.optInt("targetValue", 1)),
+                unit = obj.optString("unit", "times").ifBlank { "times" },
+                taskDaysMode = resolvedTaskMode,
                 scheduleDays = scheduleDaysStr,
+                taskFrequencyCount = maxOf(1, obj.optInt("taskFrequencyCount", 1)),
+                monthDays = monthDaysStr,
+                timeRange = obj.optString("timeRange", "anytime").ifBlank { "anytime" },
                 reminderHour = parsedSlots.firstOrNull()?.hour,
                 reminderMinute = parsedSlots.firstOrNull()?.minute,
                 reminderTimes = Habit.serializeReminderSlots(parsedSlots),
+                reminderRingtoneUri = obj.optString("reminderRingtoneUri", ""),
+                reminderRingtoneName = obj.optString("reminderRingtoneName", "Default").ifBlank { "Default" },
+                memoAfterCompletion = obj.optBoolean("memoAfterCompletion", false),
+                chartType = obj.optString("chartType", "bar").ifBlank { "bar" },
+                termDays = maxOf(0, obj.optInt("termDays", 0)),
+                startDateString = obj.optString("startDateString", ""),
+                endDateString = obj.optString("endDateString", ""),
                 isArchived = isArchived,
                 createdAt = createdAtMillis,
                 sortOrder = sortOrder
@@ -187,7 +222,9 @@ object LocalJsonStore {
                             habitId = id,
                             dateString = normalizedDate,
                             isCompleted = logObj.optBoolean("isCompleted", false),
-                            isSlip = logObj.optBoolean("isSlip", false)
+                            isSlip = logObj.optBoolean("isSlip", false),
+                            progressValue = logObj.optInt("progressValue", 0),
+                            memo = logObj.optString("memo", "")
                         )
                     )
                 }
@@ -227,6 +264,8 @@ object LocalJsonStore {
             put("dailyReminderEnabled", prefs.getBoolean("daily_reminder_enabled", false))
             put("dailyReminderHour", prefs.getInt("daily_reminder_hour", 9))
             put("dailyReminderMinute", prefs.getInt("daily_reminder_minute", 0))
+            put("checkInMethod", prefs.getString("check_in_method", "tap") ?: "tap")
+            put("hasChosenCheckInMethod", prefs.getBoolean("has_chosen_check_in_method", false))
         }
 
         val moodsObj = JSONObject()
@@ -241,8 +280,19 @@ object LocalJsonStore {
             val habitObj = JSONObject().apply {
                 put("id", habit.id)
                 put("title", habit.title)
+                put("description", habit.description)
+                put("customIcon", habit.customIcon)
+                put("groupName", habit.groupName)
                 put("type", habit.type)
+                put("goalPeriodType", habit.goalPeriodType)
+                put("goalPeriodDays", habit.goalPeriodDays)
+                put("targetValue", habit.targetValue)
+                put("unit", habit.unit)
+                put("taskDaysMode", habit.taskDaysMode)
                 put("scheduleDays", JSONArray(habit.getScheduleDayList()))
+                put("taskFrequencyCount", habit.taskFrequencyCount)
+                put("monthDays", JSONArray(habit.getMonthDayList()))
+                put("timeRange", habit.timeRange)
                 val slots = habit.getReminderSlots()
                 if (slots.isNotEmpty()) {
                     put("reminderHour", slots.first().hour)
@@ -253,6 +303,13 @@ object LocalJsonStore {
                     put("reminderMinute", JSONObject.NULL)
                     put("reminderTimes", JSONArray())
                 }
+                put("reminderRingtoneUri", habit.reminderRingtoneUri)
+                put("reminderRingtoneName", habit.reminderRingtoneName)
+                put("memoAfterCompletion", habit.memoAfterCompletion)
+                put("chartType", habit.chartType)
+                put("termDays", habit.termDays)
+                put("startDateString", habit.startDateString)
+                put("endDateString", habit.endDateString)
                 put("isArchived", habit.isArchived)
                 put("createdAt", DateTimeFormatter.ISO_INSTANT.format(Instant.ofEpochMilli(habit.createdAt)))
                 put("sortOrder", habit.sortOrder)
@@ -266,6 +323,8 @@ object LocalJsonStore {
                             put("date", log.dateString)
                             put("isCompleted", log.isCompleted)
                             put("isSlip", log.isSlip)
+                            put("progressValue", log.progressValue)
+                            put("memo", log.memo)
                         })
                     }
                 put("logs", logArr)
