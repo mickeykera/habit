@@ -60,6 +60,7 @@ import com.habittracker.app.theme.MutedText
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
 import com.habittracker.app.theme.SecondaryText
+import com.habittracker.app.ui.components.HabitIconResolver
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -534,7 +535,7 @@ fun CalendarScreen(
                                 .background(PageGround),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Star, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(12.dp))
+                            Icon(HabitIconResolver.iconFor(habit), contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(12.dp))
                         }
                         Spacer(modifier = Modifier.size(10.dp))
                         Text(habit.title, fontSize = 14.sp, color = PrimaryText, modifier = Modifier.weight(1f))

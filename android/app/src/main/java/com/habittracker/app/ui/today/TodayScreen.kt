@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -58,6 +59,7 @@ import com.habittracker.app.theme.CobaltBlue
 import com.habittracker.app.theme.CobaltLabel
 import com.habittracker.app.theme.Hairline
 import com.habittracker.app.theme.MutedText
+import com.habittracker.app.theme.NegativeRed
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
 import com.habittracker.app.theme.ReverseBevel
@@ -65,6 +67,7 @@ import com.habittracker.app.theme.SecondaryText
 import com.habittracker.app.theme.TopLightBevel
 import com.habittracker.app.theme.WellBrush
 import com.habittracker.app.ui.components.CompletionCircle
+import com.habittracker.app.ui.components.HabitIconResolver
 import com.habittracker.app.ui.components.HairlineDivider
 import com.habittracker.app.ui.components.InverseBadge
 import kotlinx.coroutines.launch
@@ -116,15 +119,17 @@ fun TodayScreen(
         dailyLogs.any { it.habitId == habit.id && it.isCompleted }
     }
 
-    fun toggleHabitCompletion(habit: Habit, log: HabitLog?, isDone: Boolean) {
+    fun toggleHabitCompletion(habit: Habit, log: HabitLog?, isDone: Boolean, isSlip: Boolean) {
         scope.launch {
-            val willComplete = !isDone
+            val isQuit = habit.habitType == HabitType.QUIT
+            val willComplete = if (isQuit) false else !isDone
+            val willSlip = if (isQuit) !isSlip else false
             val newLog = HabitLog(
                 id = log?.id ?: java.util.UUID.randomUUID().toString(),
                 habitId = habit.id,
                 dateString = selectedDateString,
                 isCompleted = willComplete,
-                isSlip = false
+                isSlip = willSlip
             )
             habitDao.insertOrUpdateLog(newLog)
             LocalJsonStore.save(context, habitDao)
@@ -135,7 +140,11 @@ fun TodayScreen(
             syncService?.let { service ->
                 if (service.isConfigured) {
                     service.syncHabitLog(newLog)
-                    val newlyDone = if (willComplete) completedCount + 1 else maxOf(0, completedCount - 1)
+                    val newlyDone = when {
+                        isQuit -> completedCount
+                        willComplete -> completedCount + 1
+                        else -> maxOf(0, completedCount - 1)
+                    }
                     val sched = maxOf(1, scheduledHabits.size)
                     val updatedHabitLogs = logsByHabit[habit.id].orEmpty()
                         .filterNot { it.dateString == selectedDateString } + newLog
@@ -290,7 +299,9 @@ fun TodayScreen(
             ) {
                 items(scheduledHabits, key = { it.id }) { habit ->
                     val log = dailyLogs.find { it.habitId == habit.id }
-                    val isDone = log?.isCompleted == true
+                    val isQuit = habit.habitType == HabitType.QUIT
+                    val isDone = !isQuit && log?.isCompleted == true
+                    val isSlip = isQuit && log?.isSlip == true
                     val habitLogs = logsByHabit[habit.id].orEmpty()
                     val streak = StreakCalculator.calculateStreak(habit, selectedDate, habitLogs)
 
@@ -298,9 +309,15 @@ fun TodayScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (isDone) CobaltBlue.copy(alpha = 0.08f) else CardSurface)
+                            .background(
+                                when {
+                                    isSlip -> NegativeRed.copy(alpha = 0.08f)
+                                    isDone -> CobaltBlue.copy(alpha = 0.08f)
+                                    else -> CardSurface
+                                }
+                            )
                             .clickable {
-                                toggleHabitCompletion(habit, log, isDone)
+                                toggleHabitCompletion(habit, log, isDone, isSlip)
                             }
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -311,12 +328,14 @@ fun TodayScreen(
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .then(
-                                    if (isDone) {
-                                        Modifier
+                                    when {
+                                        isSlip -> Modifier
+                                            .background(NegativeRed.copy(alpha = 0.12f))
+                                            .border(1.dp, NegativeRed.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                        isDone -> Modifier
                                             .background(CobaltBlue.copy(alpha = 0.12f))
                                             .border(1.dp, CobaltBlue.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
-                                    } else {
-                                        Modifier
+                                        else -> Modifier
                                             .background(WellBrush)
                                             .border(1.dp, ReverseBevel, RoundedCornerShape(10.dp))
                                     }
@@ -324,9 +343,13 @@ fun TodayScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Star,
+                                imageVector = HabitIconResolver.iconFor(habit),
                                 contentDescription = null,
-                                tint = if (isDone) CobaltBlue else SecondaryText,
+                                tint = when {
+                                    isSlip -> NegativeRed
+                                    isDone -> CobaltBlue
+                                    else -> SecondaryText
+                                },
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -349,8 +372,24 @@ fun TodayScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                if (habit.habitType == HabitType.QUIT) {
+                                if (isQuit) {
                                     InverseBadge("QUIT")
+                                    if (isSlip) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(NegativeRed.copy(alpha = 0.12f))
+                                                .border(1.dp, NegativeRed.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "Slipped",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = NegativeRed
+                                            )
+                                        }
+                                    }
                                 } else {
                                     Box(
                                         modifier = Modifier
@@ -380,10 +419,10 @@ fun TodayScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Notifications,
+                                            imageVector = if (reminderSlots.size > 1) Icons.Default.NotificationsActive else Icons.Default.Notifications,
                                             contentDescription = "Reminder",
                                             tint = CobaltBlue,
-                                            modifier = Modifier.size(10.dp)
+                                            modifier = Modifier.size(11.dp)
                                         )
                                         Spacer(modifier = Modifier.size(3.dp))
                                         val firstSlot = reminderSlots.first()
@@ -410,14 +449,19 @@ fun TodayScreen(
                                 text = if (streak > 0) "${streak}d" else " ",
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
-                                color = if (isDone) CobaltBlue else MutedText
+                                color = when {
+                                    isSlip -> NegativeRed
+                                    isDone -> CobaltBlue
+                                    else -> MutedText
+                                }
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             CompletionCircle(
                                 isCompleted = isDone,
-                                isQuit = habit.habitType == HabitType.QUIT,
+                                isQuit = isQuit,
+                                isSlip = isSlip,
                                 onClick = {
-                                    toggleHabitCompletion(habit, log, isDone)
+                                    toggleHabitCompletion(habit, log, isDone, isSlip)
                                 }
                             )
                         }

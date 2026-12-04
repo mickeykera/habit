@@ -28,18 +28,30 @@ struct HabitRowView: View {
 
     var body: some View {
         Button {
-            onToggle()
+            if habit.type == .quit, let onSlip {
+                onSlip()
+            } else {
+                onToggle()
+            }
         } label: {
             HStack(spacing: 12) {
                 // Left: Habit icon badge
                 ZStack {
                     RoundedRectangle(cornerRadius: 8)
-                        .fill(isCompleted ? Color.cobaltBlue.opacity(0.12) : Color.pageGround)
+                        .fill(
+                            (habit.type == .quit && isSlip)
+                            ? Color.red.opacity(0.12)
+                            : (isCompleted ? Color.cobaltBlue.opacity(0.12) : Color.pageGround)
+                        )
                         .frame(width: 40, height: 40)
 
                     Image(systemName: habit.iconName)
                         .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(isCompleted ? Color.cobaltBlue : Color.secondaryText)
+                        .foregroundStyle(
+                            (habit.type == .quit && isSlip)
+                            ? Color.red
+                            : (isCompleted ? Color.cobaltBlue : Color.secondaryText)
+                        )
                 }
 
                 // Center: Title + Compact pill tag
@@ -113,20 +125,23 @@ struct HabitRowView: View {
 
                     CompletionCircle(
                         isCompleted: isCompleted,
-                        isQuit: habit.type == .quit
+                        isQuit: habit.type == .quit,
+                        isSlip: isSlip
                     )
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .background(
-                isCompleted ? Color.cobaltBlue.opacity(0.08) : Color.cardSurface
+                (habit.type == .quit && isSlip)
+                ? Color.red.opacity(0.08)
+                : (isCompleted ? Color.cobaltBlue.opacity(0.08) : Color.cardSurface)
             )
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
         }
         .buttonStyle(AppPillButtonStyle())
-        .sensoryFeedback(.impact, trigger: isCompleted)
+        .sensoryFeedback(.impact, trigger: isCompleted || isSlip)
         .swipeActions(edge: .leading) {
             Button {
                 onToggle()
@@ -156,6 +171,6 @@ struct HabitRowView: View {
                 }
             }
         }
-        .animation(reduceMotion ? .none : .snappySpring, value: isCompleted)
+        .animation(reduceMotion ? .none : .snappySpring, value: isCompleted || isSlip)
     }
 }
