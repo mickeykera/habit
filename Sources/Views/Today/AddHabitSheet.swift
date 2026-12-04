@@ -1,6 +1,16 @@
 import SwiftUI
 import SwiftData
 
+private struct EditableReminderSlot: Identifiable, Hashable {
+    let id: UUID
+    var time: HabitReminderTime
+
+    init(id: UUID = UUID(), time: HabitReminderTime) {
+        self.id = id
+        self.time = time
+    }
+}
+
 struct AddHabitSheet: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -15,8 +25,8 @@ struct AddHabitSheet: View {
     @State private var isDaily: Bool = true
     @State private var selectedDays: Set<Int> = [] // 0=Sun..6=Sat
     @State private var hasReminder: Bool = false
-    @State private var reminderSlots: [HabitReminderTime] = [HabitReminderTime(hour: 9, minute: 0)]
-    @State private var selectedSlotID: String = "09:00"
+    @State private var reminderSlots: [EditableReminderSlot] = [EditableReminderSlot(time: HabitReminderTime(hour: 9, minute: 0))]
+    @State private var selectedSlotID: UUID?
     @State private var wheelDate: Date = HabitReminderTime(hour: 9, minute: 0).date
     @State private var showDeleteConfirmation: Bool = false
     @State private var showAdGate: Bool = false
@@ -141,11 +151,16 @@ struct AddHabitSheet: View {
                         }
                         .tint(.cobaltBlue)
                         .onChange(of: hasReminder) { _, enabled in
-                            if enabled && reminderSlots.isEmpty {
-                                let initial = HabitReminderTime(hour: 9, minute: 0)
-                                reminderSlots = [initial]
-                                selectedSlotID = initial.id
-                                wheelDate = initial.date
+                            if enabled {
+                                if reminderSlots.isEmpty {
+                                    let initial = EditableReminderSlot(time: HabitReminderTime(hour: 9, minute: 0))
+                                    reminderSlots = [initial]
+                                    selectedSlotID = initial.id
+                                    wheelDate = initial.time.date
+                                } else if selectedSlotID == nil, let first = reminderSlots.first {
+                                    selectedSlotID = first.id
+                                    wheelDate = first.time.date
+                                }
                             }
                         }
 
@@ -196,11 +211,11 @@ struct AddHabitSheet: View {
 
                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 102), spacing: 8)], spacing: 8) {
                                     ForEach(reminderSlots) { slot in
-                                        let isSelected = slot.id == selectedSlotID
+                                        let isSelected = slot.id == (selectedSlotID ?? reminderSlots.first?.id)
                                         HStack(spacing: 4) {
                                             Image(systemName: "clock.fill")
                                                 .font(.system(size: 10))
-                                            Text(slot.formattedDisplay)
+                                            Text(slot.time.formattedDisplay)
                                                 .font(.hostGrotesk(.semibold, size: 12))
                                                 .monospacedDigit()
                                                 .lineLimit(1)
@@ -225,7 +240,7 @@ struct AddHabitSheet: View {
                                         .overlay(Capsule().stroke(isSelected ? Color.cobaltBlue : Color.hairline, lineWidth: 1))
                                         .onTapGesture {
                                             selectedSlotID = slot.id
-                                            wheelDate = slot.date
+                                            wheelDate = slot.time.date
                                         }
                                     }
                                 }
@@ -327,11 +342,20 @@ struct AddHabitSheet: View {
                     selectedDays = Set(habit.scheduleDays)
                     let existingTimes = habit.reminderTimes
                     hasReminder = !existingTimes.isEmpty
-                    if let first = existingTimes.first {
-                        reminderSlots = existingTimes
+                    if !existingTimes.isEmpty {
+                        let mapped = existingTimes.map { EditableReminderSlot(time: $0) }
+                        reminderSlots = mapped
+                        if let first = mapped.first {
+                            selectedSlotID = first.id
+                            wheelDate = first.time.date
+                        }
+                    } else if let first = reminderSlots.first {
                         selectedSlotID = first.id
-                        wheelDate = first.date
+                        wheelDate = first.time.date
                     }
+                } else if selectedSlotID == nil, let first = reminderSlots.first {
+                    selectedSlotID = first.id
+                    wheelDate = first.time.date
                 }
             }
             .sheet(isPresented: $showAdGate) {
@@ -373,47 +397,50 @@ struct AddHabitSheet: View {
     }
 
     private func addNextReminderSlot() {
-        var nextHour = ((reminderSlots.last?.hour ?? 8) + 3) % 24
-        let nextMinute = reminderSlots.last?.minute ?? 0
+        var nextHour = ((reminderSlots.last?.time.hour ?? 8) + 3) % 24
+        let nextMinute = reminderSlots.last?.time.minute ?? 0
         var candidate = HabitReminderTime(hour: nextHour, minute: nextMinute)
         var attempts = 0
-        while reminderSlots.contains(candidate) && attempts < 24 {
+        while reminderSlots.contains(where: { $0.time == candidate }) && attempts < 24 {
             nextHour = (nextHour + 1) % 24
             candidate = HabitReminderTime(hour: nextHour, minute: nextMinute)
             attempts += 1
         }
-        reminderSlots = Set(reminderSlots + [candidate]).sorted()
-        selectedSlotID = candidate.id
+        let slot = EditableReminderSlot(time: candidate)
+        reminderSlots.append(slot)
+        selectedSlotID = slot.id
         wheelDate = candidate.date
     }
 
     private func applyFiveDailyPreset() {
-        let preset = [8, 11, 14, 17, 20].map { HabitReminderTime(hour: $0, minute: 0) }
+        let preset = [8, 11, 14, 17, 20].map { EditableReminderSlot(time: HabitReminderTime(hour: $0, minute: 0)) }
         reminderSlots = preset
         if let first = preset.first {
             selectedSlotID = first.id
-            wheelDate = first.date
+            wheelDate = first.time.date
         }
     }
 
-    private func removeSlot(_ slot: HabitReminderTime) {
+    private func removeSlot(_ slot: EditableReminderSlot) {
         reminderSlots.removeAll { $0.id == slot.id }
         if selectedSlotID == slot.id, let first = reminderSlots.first {
             selectedSlotID = first.id
-            wheelDate = first.date
+            wheelDate = first.time.date
         }
     }
 
     private func updateSelectedSlot(from newDate: Date) {
         let updated = HabitReminderTime.from(date: newDate)
-        if let idx = reminderSlots.firstIndex(where: { $0.id == selectedSlotID }) {
-            if reminderSlots[idx] == updated { return }
-            reminderSlots[idx] = updated
+        let activeID = selectedSlotID ?? reminderSlots.first?.id
+        if let activeID, let idx = reminderSlots.firstIndex(where: { $0.id == activeID }) {
+            if reminderSlots[idx].time == updated { return }
+            reminderSlots[idx].time = updated
+            selectedSlotID = activeID
         } else {
-            reminderSlots.append(updated)
+            let newSlot = EditableReminderSlot(time: updated)
+            reminderSlots.append(newSlot)
+            selectedSlotID = newSlot.id
         }
-        reminderSlots = Set(reminderSlots).sorted()
-        selectedSlotID = updated.id
     }
 
     private func commitSave() {
@@ -421,7 +448,7 @@ struct AddHabitSheet: View {
         guard !trimmedTitle.isEmpty else { return }
 
         let scheduleDays = isDaily ? [Int]() : Array(selectedDays).sorted()
-        let finalTimes = hasReminder ? Set(reminderSlots).sorted() : []
+        let finalTimes = hasReminder ? Set(reminderSlots.map(\.time)).sorted() : []
 
         let savedHabit: Habit
         if let habit = existingHabit {
