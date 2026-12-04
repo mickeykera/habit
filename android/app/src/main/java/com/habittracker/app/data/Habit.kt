@@ -2,6 +2,7 @@ package com.habittracker.app.data
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import java.time.LocalDate
 import java.util.Locale
 import java.util.UUID
 
@@ -42,11 +43,29 @@ data class Habit(
     @PrimaryKey
     val id: String = UUID.randomUUID().toString(),
     val title: String,
+    val description: String = "",
+    val customIcon: String = "", // "", "emoji:💧", or "icon:water_drop"
+    val groupName: String = "General",
     val type: String = HabitType.BUILD.value,
+    val goalPeriodType: String = "day", // "day", "week", "month", "custom"
+    val goalPeriodDays: Int = 1,
+    val targetValue: Int = 1, // Allowable value (1 for most habits)
+    val unit: String = "times",
+    val taskDaysMode: String = "everyday", // "everyday", "weekdays", "times_per_week", "month_days"
     val scheduleDays: String = "", // Comma-separated 0..6 (0=Sun..6=Sat), empty=daily
+    val taskFrequencyCount: Int = 1,
+    val monthDays: String = "", // Comma-separated 1..31
+    val timeRange: String = "anytime", // "anytime", "morning", "afternoon", "evening"
     val reminderHour: Int? = null,
     val reminderMinute: Int? = null,
     val reminderTimes: String = "", // Comma-separated HH:mm slots (e.g. "08:00,11:00,14:00")
+    val reminderRingtoneUri: String = "",
+    val reminderRingtoneName: String = "Default",
+    val memoAfterCompletion: Boolean = false,
+    val chartType: String = "bar", // "bar", "line", "calendar", "ring"
+    val termDays: Int = 0, // 0 = ongoing
+    val startDateString: String = "", // YYYY-MM-DD
+    val endDateString: String = "", // YYYY-MM-DD
     val isArchived: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val sortOrder: Int = 0
@@ -59,13 +78,55 @@ data class Habit(
         return scheduleDays.split(",").mapNotNull { it.trim().toIntOrNull() }
     }
 
+    fun getMonthDayList(): List<Int> {
+        if (monthDays.isBlank()) return emptyList()
+        return monthDays.split(",").mapNotNull { it.trim().toIntOrNull() }
+    }
+
     fun isScheduledOn(zeroBasedWeekday: Int): Boolean {
+        if (taskDaysMode == "everyday" || taskDaysMode == "times_per_week") return true
+        if (taskDaysMode == "month_days") return true
         val days = getScheduleDayList()
         return days.isEmpty() || days.contains(zeroBasedWeekday)
     }
 
+    fun isScheduledOnDate(date: LocalDate): Boolean {
+        val start = startDateString.takeIf { it.isNotBlank() }?.let {
+            runCatching { LocalDate.parse(it) }.getOrNull()
+        }
+        if (start != null && date.isBefore(start)) return false
+        val end = endDateString.takeIf { it.isNotBlank() }?.let {
+            runCatching { LocalDate.parse(it) }.getOrNull()
+        }
+        if (end != null && date.isAfter(end)) return false
+
+        return when (taskDaysMode) {
+            "weekdays" -> {
+                val zeroBasedWeekday = date.dayOfWeek.value % 7
+                val days = getScheduleDayList()
+                days.isEmpty() || days.contains(zeroBasedWeekday)
+            }
+            "month_days" -> {
+                val mDays = getMonthDayList()
+                mDays.isEmpty() || mDays.contains(date.dayOfMonth)
+            }
+            "times_per_week", "everyday" -> true
+            else -> {
+                val zeroBasedWeekday = date.dayOfWeek.value % 7
+                val days = getScheduleDayList()
+                days.isEmpty() || days.contains(zeroBasedWeekday)
+            }
+        }
+    }
+
     fun getReminderSlots(): List<ReminderSlot> =
         parseReminderSlots(reminderTimes, reminderHour, reminderMinute)
+
+    fun formattedTargetLabel(): String {
+        val safeTarget = maxOf(1, targetValue)
+        val cleanUnit = unit.trim().ifEmpty { "times" }
+        return "$safeTarget $cleanUnit"
+    }
 
     companion object {
         fun parseReminderSlots(

@@ -11,6 +11,8 @@ struct SettingsView: View {
     @AppStorage("weekStartDay") private var weekStartDay: String = "Monday"
     @AppStorage("defaultHabitType") private var defaultHabitType: String = "build"
     @AppStorage("hapticsEnabled") private var hapticsEnabled: Bool = true
+    @AppStorage("checkInMethod") private var checkInMethod: String = "tap"
+    @AppStorage("hasChosenCheckInMethod") private var hasChosenCheckInMethod: Bool = false
     @AppStorage("dailyReminderEnabled") private var dailyReminderEnabled: Bool = false
     @AppStorage("dailyReminderHour") private var dailyReminderHour: Int = 9
     @AppStorage("dailyReminderMinute") private var dailyReminderMinute: Int = 0
@@ -485,6 +487,13 @@ struct SettingsView: View {
                 }
 
                 Section("Interaction") {
+                    Picker("Check-In Method", selection: $checkInMethod) {
+                        Text("Tap to Check In").tag("tap")
+                        Text("Swipe to Check In").tag("swipe")
+                    }
+                    .onChange(of: checkInMethod) { _, _ in
+                        hasChosenCheckInMethod = true
+                    }
                     Toggle("Haptic Feedback", isOn: $hapticsEnabled)
                 }
 

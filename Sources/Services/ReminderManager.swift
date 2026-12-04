@@ -23,6 +23,7 @@ enum ReminderManager {
         let scheduleDays = habit.scheduleDays
         let isArchived = habit.isArchived
         let times = habit.reminderTimes
+        let isSilent = habit.reminderSoundName.lowercased() == "silent"
 
         Task {
             await removeNotificationsAsync(for: habitID)
@@ -37,7 +38,7 @@ enum ReminderManager {
                 let content = UNMutableNotificationContent()
                 content.title = "HabitTracker"
                 content.body = "Time for: \(title)"
-                content.sound = .default
+                content.sound = isSilent ? nil : .default
 
                 if isEveryDay {
                     var dateComponents = DateComponents()

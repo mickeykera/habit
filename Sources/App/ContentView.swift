@@ -38,6 +38,9 @@ struct ContentView: View {
     @State private var selectedTab: AppTab = .today
     @State private var showAddHabitSheet = false
     @State private var showPaywallSheet = false
+    @AppStorage("checkInMethod") private var checkInMethod: String = "tap"
+    @AppStorage("hasChosenCheckInMethod") private var hasChosenCheckInMethod: Bool = false
+    @State private var showCheckInPrompt = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -93,6 +96,19 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showPaywallSheet) {
             SubscriptionPaywallSheet()
+        }
+        .sheet(isPresented: $showCheckInPrompt) {
+            CheckInMethodSheet(checkInMethod: $checkInMethod) { chosen in
+                checkInMethod = chosen
+                hasChosenCheckInMethod = true
+                showCheckInPrompt = false
+                LocalJSONStore.save(modelContext: modelContext)
+            }
+        }
+        .onAppear {
+            if !hasChosenCheckInMethod {
+                showCheckInPrompt = true
+            }
         }
         .task(id: syncService.isAuthenticated) {
             await subscriptionManager.refresh(syncService: syncService)

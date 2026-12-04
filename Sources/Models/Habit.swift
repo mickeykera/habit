@@ -80,16 +80,34 @@ struct HabitReminderTime: Hashable, Comparable, Identifiable, Sendable {
 final class Habit {
     @Attribute(.unique) var id: UUID
     var title: String
+    var habitDescription: String = ""
+    var customIcon: String = ""
+    var groupName: String = "General"
 
     /// Stored as rawValue string for SwiftData compatibility.
     var typeRawValue: String
 
+    var goalPeriodType: String = "day"
+    var goalPeriodDays: Int = 1
+    var targetValue: Int = 1
+    var unit: String = "times"
+    var taskDaysMode: String = "everyday"
+
     /// Days of the week when this habit is scheduled.
     /// 0 = Sunday … 6 = Saturday. Empty means daily.
     var scheduleDays: [Int]
+    var taskFrequencyCount: Int = 1
+    var monthDaysStorage: String = ""
+    var timeRange: String = "anytime"
 
     var reminderTime: Date?
     var reminderTimesStorage: String = ""
+    var reminderSoundName: String = "Default"
+    var memoAfterCompletion: Bool = false
+    var chartType: String = "bar"
+    var termDays: Int = 0
+    var startDate: Date?
+    var endDate: Date?
     var isArchived: Bool
     var createdAt: Date
     var sortOrder: Int
@@ -119,7 +137,16 @@ final class Habit {
         set { typeRawValue = newValue.rawValue }
     }
 
+    var customEmoji: String? {
+        guard customIcon.hasPrefix("emoji:") else { return nil }
+        let val = String(customIcon.dropFirst("emoji:".count))
+        return val.isEmpty ? nil : val
+    }
+
     var iconName: String {
+        if let symbol = HabitPreset.symbol(for: customIcon) {
+            return symbol
+        }
         let t = title.lowercased()
         if t.contains("water") || t.contains("hydrat") || t.contains("h2o") { return "drop.fill" }
         if t.contains("library") { return "books.vertical.fill" }
@@ -156,9 +183,52 @@ final class Habit {
         return "star.fill"
     }
 
+    var monthDays: [Int] {
+        get {
+            monthDaysStorage
+                .split(separator: ",")
+                .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+                .filter { (1...31).contains($0) }
+                .sorted()
+        }
+        set {
+            let unique = Set(newValue.filter { (1...31).contains($0) }).sorted()
+            monthDaysStorage = unique.map(String.init).joined(separator: ",")
+        }
+    }
+
+    func isScheduled(on date: Date) -> Bool {
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: date)
+        if let startDate, day < calendar.startOfDay(for: startDate) {
+            return false
+        }
+        if let endDate, day > calendar.startOfDay(for: endDate) {
+            return false
+        }
+        switch taskDaysMode {
+        case "weekdays":
+            let weekday = calendar.component(.weekday, from: day)
+            return isScheduled(on: weekday)
+        case "month_days":
+            let list = monthDays
+            if list.isEmpty { return true }
+            let dom = calendar.component(.day, from: day)
+            return list.contains(dom)
+        case "times_per_week", "everyday":
+            return true
+        default:
+            let weekday = calendar.component(.weekday, from: day)
+            return isScheduled(on: weekday)
+        }
+    }
+
     /// Whether this habit is scheduled on a given weekday (1=Sunday…7=Saturday
     /// from Calendar, mapped to 0=Sunday…6=Saturday).
     func isScheduled(on weekday: Int) -> Bool {
+        if taskDaysMode == "everyday" || taskDaysMode == "times_per_week" || taskDaysMode == "month_days" {
+            return true
+        }
         guard !scheduleDays.isEmpty else { return true } // empty = daily
         // Calendar.component(.weekday) returns 1-based (1=Sun), convert to 0-based.
         let zeroBased = weekday - 1
@@ -170,10 +240,27 @@ final class Habit {
     init(
         id: UUID = UUID(),
         title: String,
+        habitDescription: String = "",
+        customIcon: String = "",
+        groupName: String = "General",
         type: HabitType = .build,
+        goalPeriodType: String = "day",
+        goalPeriodDays: Int = 1,
+        targetValue: Int = 1,
+        unit: String = "times",
+        taskDaysMode: String = "everyday",
         scheduleDays: [Int] = [],
+        taskFrequencyCount: Int = 1,
+        monthDays: [Int] = [],
+        timeRange: String = "anytime",
         reminderTime: Date? = nil,
         reminderTimes: [HabitReminderTime] = [],
+        reminderSoundName: String = "Default",
+        memoAfterCompletion: Bool = false,
+        chartType: String = "bar",
+        termDays: Int = 0,
+        startDate: Date? = nil,
+        endDate: Date? = nil,
         isArchived: Bool = false,
         createdAt: Date = .now,
         sortOrder: Int = 0,
@@ -181,13 +268,30 @@ final class Habit {
     ) {
         self.id = id
         self.title = title
+        self.habitDescription = habitDescription
+        self.customIcon = customIcon
+        self.groupName = groupName
         self.typeRawValue = type.rawValue
+        self.goalPeriodType = goalPeriodType
+        self.goalPeriodDays = max(1, goalPeriodDays)
+        self.targetValue = max(1, targetValue)
+        self.unit = unit
+        self.taskDaysMode = taskDaysMode
         self.scheduleDays = scheduleDays
+        self.taskFrequencyCount = max(1, taskFrequencyCount)
+        self.monthDaysStorage = Set(monthDays.filter { (1...31).contains($0) }).sorted().map(String.init).joined(separator: ",")
+        self.timeRange = timeRange
         let resolvedTimes = !reminderTimes.isEmpty
             ? Set(reminderTimes).sorted()
             : (reminderTime.map { [HabitReminderTime.from(date: $0)] } ?? [])
         self.reminderTime = resolvedTimes.first?.date ?? reminderTime
         self.reminderTimesStorage = HabitReminderTime.serialize(resolvedTimes)
+        self.reminderSoundName = reminderSoundName
+        self.memoAfterCompletion = memoAfterCompletion
+        self.chartType = chartType
+        self.termDays = max(0, termDays)
+        self.startDate = startDate
+        self.endDate = endDate
         self.isArchived = isArchived
         self.createdAt = createdAt
         self.sortOrder = sortOrder
