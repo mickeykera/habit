@@ -261,6 +261,8 @@ final class SupabaseSyncService {
 
     // MARK: - Auth
 
+    static let authRedirectURL = URL(string: "com.legacy.HabitTracker://callback")
+
     /// Sign up with email, password, and display name using Supabase Auth.
     func signUp(email: String, password: String, displayName: String) async throws {
         guard let client else {
@@ -273,7 +275,8 @@ final class SupabaseSyncService {
         let response = try await client.auth.signUp(
             email: trimmedEmail,
             password: password,
-            data: ["display_name": .string(trimmedName)]
+            data: ["display_name": .string(trimmedName)],
+            redirectTo: Self.authRedirectURL
         )
 
         guard response.session != nil else {
@@ -318,7 +321,15 @@ final class SupabaseSyncService {
         guard let client else {
             throw NSError(domain: "Supabase", code: 400, userInfo: [NSLocalizedDescriptionKey: "Built-in cloud sync is not configured in AppConfig."])
         }
-        return try await client.auth.getOAuthSignInURL(provider: provider, redirectTo: redirectTo)
+        return try await client.auth.getOAuthSignInURL(provider: provider, redirectTo: redirectTo ?? Self.authRedirectURL)
+    }
+
+    /// Handle incoming deep link from email confirmation or OAuth callback.
+    func handleAuthCallback(url: URL) async {
+        guard let client else { return }
+        guard let session = try? await client.auth.session(from: url) else { return }
+        applySession(session)
+        try? await ensureUser()
     }
 
     /// Sign out and clear active session.

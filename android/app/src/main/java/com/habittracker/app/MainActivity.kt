@@ -1,8 +1,10 @@
 package com.habittracker.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -82,6 +84,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var subscriptionManagerRef: SubscriptionManager? = null
+    private var syncServiceRef: SupabaseSyncService? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -96,9 +99,12 @@ class MainActivity : ComponentActivity() {
         val database = AppDatabase.getInstance(this)
         val habitDao = database.habitDao()
         val syncService = SupabaseSyncService(this)
+        syncServiceRef = syncService
         val adManager = AdManager(this)
         val subscriptionManager = SubscriptionManager(this, syncService)
         subscriptionManagerRef = subscriptionManager
+
+        handleDeepLink(intent)
 
         setContent {
             HabitTrackerTheme {
@@ -108,6 +114,21 @@ class MainActivity : ComponentActivity() {
                     adManager = adManager,
                     subscriptionManager = subscriptionManager
                 )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLink(intent)
+    }
+
+    private fun handleDeepLink(intent: Intent?) {
+        val uri = intent?.data ?: return
+        lifecycleScope.launch {
+            if (syncServiceRef?.handleAuthCallback(uri) == true) {
+                subscriptionManagerRef?.connectAndRefresh()
             }
         }
     }
