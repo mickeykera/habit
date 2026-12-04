@@ -52,11 +52,14 @@ jobs:
               text = text.replace('defaultSupabaseURL: String = ""', f'defaultSupabaseURL: String = "{os.environ["SUPABASE_URL"]}"')
               text = text.replace('defaultSupabaseAnonKey: String = ""', f'defaultSupabaseAnonKey: String = "{os.environ["SUPABASE_ANON_KEY"]}"')
           if os.environ.get("ADMOB_IOS_BANNER_ID"):
-              text = text.replace('ca-app-pub-3940256099942544/2934735716', os.environ["ADMOB_IOS_BANNER_ID"])
+              val = os.environ["ADMOB_IOS_BANNER_ID"].strip()
+              text = re.sub(r'(iosBannerAdUnitID:\s*String\s*=\s*")[^"]+(")', lambda m: f"{m.group(1)}{val}{m.group(2)}", text)
           if os.environ.get("ADMOB_IOS_INTERSTITIAL_ID"):
-              text = text.replace('ca-app-pub-3940256099942544/4411468910', os.environ["ADMOB_IOS_INTERSTITIAL_ID"])
+              val = os.environ["ADMOB_IOS_INTERSTITIAL_ID"].strip()
+              text = re.sub(r'(iosInterstitialAdUnitID:\s*String\s*=\s*")[^"]+(")', lambda m: f"{m.group(1)}{val}{m.group(2)}", text)
           if os.environ.get("ADMOB_IOS_REWARDED_ID"):
-              text = text.replace('ca-app-pub-3940256099942544/1712485313', os.environ["ADMOB_IOS_REWARDED_ID"])
+              val = os.environ["ADMOB_IOS_REWARDED_ID"].strip()
+              text = re.sub(r'(iosRewardedAdUnitID:\s*String\s*=\s*")[^"]+(")', lambda m: f"{m.group(1)}{val}{m.group(2)}", text)
           vip_raw = os.environ.get("PRO_VIP_EMAILS", "").strip()
           if vip_raw:
               base_emails = ["mickeykera7@gmail.com"] + [e.strip().lower() for e in vip_raw.split(",") if e.strip()]
@@ -64,8 +67,15 @@ jobs:
               text = re.sub(r'complimentaryProEmails: \[String\] = \[[^\]]*\]', f'complimentaryProEmails: [String] = [{", ".join(emails)}]', text)
           p.write_text(text)
           if os.environ.get("ADMOB_IOS_APP_ID"):
+              val = os.environ["ADMOB_IOS_APP_ID"].strip()
               plist = pathlib.Path("Sources/Info.plist")
-              plist.write_text(plist.read_text().replace('ca-app-pub-3940256099942544~1458002511', os.environ["ADMOB_IOS_APP_ID"]))
+              plist.write_text(
+                  re.sub(
+                      r'(<key>GADApplicationIdentifier</key>\s*<string>)[^<]+(</string>)',
+                      lambda m: f"{m.group(1)}{val}{m.group(2)}",
+                      plist.read_text(),
+                  )
+              )
           EOF
 
       - name: Resolve packages
@@ -103,8 +113,8 @@ jobs:
           plist_data = plistlib.loads((app_dir / "Info.plist").read_bytes())
           print("Built Info.plist:", plist_data)
           gad = plist_data.get("GADApplicationIdentifier", "")
-          if not gad or not gad.startswith("ca-app-pub-"):
-              raise SystemExit(f"Missing/invalid GADApplicationIdentifier in built Info.plist: {gad!r}")
+          if not gad or not gad.startswith("ca-app-pub-") or "3940256099942544" in gad:
+              raise SystemExit(f"Missing/invalid/test GADApplicationIdentifier in built Info.plist: {gad!r}")
           if not (app_dir / "Assets.car").exists():
               raise SystemExit("Missing Assets.car (AppIcon asset catalog was not compiled)")
           if "CFBundleIcons" not in plist_data and "CFBundleIconName" not in plist_data:
@@ -163,11 +173,14 @@ jobs:
               text = text.replace('DEFAULT_SUPABASE_URL: String = ""', f'DEFAULT_SUPABASE_URL: String = "{os.environ["SUPABASE_URL"]}"')
               text = text.replace('DEFAULT_SUPABASE_ANON_KEY: String = ""', f'DEFAULT_SUPABASE_ANON_KEY: String = "{os.environ["SUPABASE_ANON_KEY"]}"')
           if os.environ.get("ADMOB_ANDROID_BANNER_ID"):
-              text = text.replace('ca-app-pub-3940256099942544/6300978111', os.environ["ADMOB_ANDROID_BANNER_ID"])
+              val = os.environ["ADMOB_ANDROID_BANNER_ID"].strip()
+              text = re.sub(r'(ANDROID_BANNER_AD_UNIT_ID:\s*String\s*=\s*")[^"]+(")', lambda m: f"{m.group(1)}{val}{m.group(2)}", text)
           if os.environ.get("ADMOB_ANDROID_INTERSTITIAL_ID"):
-              text = text.replace('ca-app-pub-3940256099942544/1033173712', os.environ["ADMOB_ANDROID_INTERSTITIAL_ID"])
+              val = os.environ["ADMOB_ANDROID_INTERSTITIAL_ID"].strip()
+              text = re.sub(r'(ANDROID_INTERSTITIAL_AD_UNIT_ID:\s*String\s*=\s*")[^"]+(")', lambda m: f"{m.group(1)}{val}{m.group(2)}", text)
           if os.environ.get("ADMOB_ANDROID_REWARDED_ID"):
-              text = text.replace('ca-app-pub-3940256099942544/5224354917', os.environ["ADMOB_ANDROID_REWARDED_ID"])
+              val = os.environ["ADMOB_ANDROID_REWARDED_ID"].strip()
+              text = re.sub(r'(ANDROID_REWARDED_AD_UNIT_ID:\s*String\s*=\s*")[^"]+(")', lambda m: f"{m.group(1)}{val}{m.group(2)}", text)
           vip_raw = os.environ.get("PRO_VIP_EMAILS", "").strip()
           if vip_raw:
               base_emails = ["mickeykera7@gmail.com"] + [e.strip().lower() for e in vip_raw.split(",") if e.strip()]
@@ -175,8 +188,15 @@ jobs:
               text = re.sub(r'COMPLIMENTARY_PRO_EMAILS: List<String> = (?:emptyList\(\)|listOf\([^\)]*\))', f'COMPLIMENTARY_PRO_EMAILS: List<String> = listOf({", ".join(emails)})', text)
           p.write_text(text)
           if os.environ.get("ADMOB_ANDROID_APP_ID"):
+              val = os.environ["ADMOB_ANDROID_APP_ID"].strip()
               manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
-              manifest.write_text(manifest.read_text().replace('ca-app-pub-3940256099942544~3347511713', os.environ["ADMOB_ANDROID_APP_ID"]))
+              manifest.write_text(
+                  re.sub(
+                      r'(android:name="com\.google\.android\.gms\.ads\.APPLICATION_ID"\s+android:value=")[^"]+(")',
+                      lambda m: f"{m.group(1)}{val}{m.group(2)}",
+                      manifest.read_text(),
+                  )
+              )
           EOF
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
