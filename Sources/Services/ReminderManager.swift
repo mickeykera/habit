@@ -1,6 +1,6 @@
 import Foundation
 import SwiftData
-import UserNotifications
+@preconcurrency import UserNotifications
 
 /// Centralized local notification scheduler for per-habit reminders and the daily check-in reminder.
 @MainActor
@@ -83,13 +83,17 @@ enum ReminderManager {
         }
     }
 
-    private static func removeNotificationsAsync(for habitID: UUID) async {
+    private nonisolated static func removeNotificationsAsync(for habitID: UUID) async {
         let center = UNUserNotificationCenter.current()
         let prefix = "\(habitID.uuidString)-"
-        let pending = await center.pendingNotificationRequests()
-        let matching = pending.map(\.identifier).filter { $0.hasPrefix(prefix) }
-        if !matching.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: matching)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            center.getPendingNotificationRequests { requests in
+                let matching = requests.map(\.identifier).filter { $0.hasPrefix(prefix) }
+                if !matching.isEmpty {
+                    center.removePendingNotificationRequests(withIdentifiers: matching)
+                }
+                continuation.resume()
+            }
         }
     }
 
