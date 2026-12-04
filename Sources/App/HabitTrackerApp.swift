@@ -12,6 +12,8 @@ struct HabitTrackerApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .preferredColorScheme(.light)
+                .tint(Color.cobaltBlue)
                 .environment(syncService)
                 .environment(adManager)
                 .environment(subscriptionManager)
