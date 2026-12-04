@@ -37,12 +37,17 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.habittracker.app.theme.CardSurface
@@ -53,6 +58,7 @@ import com.habittracker.app.theme.MutedText
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -77,13 +83,28 @@ fun WheelTimePicker(
     val itemHeight = 38.dp
     val totalHeight = itemHeight * 3
 
+    // Consume residual vertical drag/fling so parent scrollable dialogs don't steal wheel gestures
+    val wheelScrollBlocker = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset = Offset(0f, available.y)
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+                Velocity(0f, available.y)
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(totalHeight)
             .clip(RoundedCornerShape(10.dp))
             .background(CardSurface)
-            .border(1.dp, Hairline, RoundedCornerShape(10.dp)),
+            .border(1.dp, Hairline, RoundedCornerShape(10.dp))
+            .nestedScroll(wheelScrollBlocker),
         contentAlignment = Alignment.Center
     ) {
         // Center selection lens band matching iPhone rotating dial highlight
@@ -227,7 +248,9 @@ private fun WheelColumn(
     }
 
     LaunchedEffect(safeIndex) {
-        if (!listState.isScrollInProgress && centerIndex != safeIndex) {
+        if (!listState.isScrollInProgress &&
+            (listState.firstVisibleItemIndex != safeIndex || listState.firstVisibleItemScrollOffset != 0)
+        ) {
             listState.scrollToItem(safeIndex)
         }
     }
@@ -235,6 +258,7 @@ private fun WheelColumn(
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }
             .distinctUntilChanged()
+            .drop(1)
             .filter { !it }
             .collect {
                 val target = centerIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
