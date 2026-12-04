@@ -35,7 +35,7 @@ public enum AppConfig {
     // MARK: - Complimentary VIP Pro Emails
 
     /// Add emails here (or inject via CI secret PRO_VIP_EMAILS) to grant ad-free Pro to specific accounts.
-    public static let complimentaryProEmails: [String] = []
+    public static let complimentaryProEmails: [String] = ["mickeykera7@gmail.com"]
 
     public static func isComplimentaryProEmail(_ email: String?) -> Bool {
         guard let normalized = email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),

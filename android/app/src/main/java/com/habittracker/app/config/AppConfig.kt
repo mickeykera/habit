@@ -29,7 +29,7 @@ object AppConfig {
     const val PRO_YEARLY_PRODUCT_ID: String = "habittracker_pro_yearly"
 
     // Add emails here (or inject via CI secret PRO_VIP_EMAILS) to grant ad-free Pro to specific accounts.
-    val COMPLIMENTARY_PRO_EMAILS: List<String> = emptyList()
+    val COMPLIMENTARY_PRO_EMAILS: List<String> = listOf("mickeykera7@gmail.com")
 
     fun isComplimentaryProEmail(email: String?): Boolean {
         val normalized = email?.trim()?.lowercase().orEmpty()

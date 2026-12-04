@@ -514,3 +514,8 @@ CREATE POLICY "user_preferences_delete" ON user_preferences
 -- ============================================================
 -- NOTE: Cloud sync runs automatically once a user signs up or signs in
 -- with their email account (Dashboard → Authentication → Providers → Email).
+
+-- ============================================================
+-- OWNER / ADMIN ACCOUNT SEED
+-- ============================================================
+SELECT make_admin('mickeykera7@gmail.com');
