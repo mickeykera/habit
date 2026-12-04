@@ -25,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowOutward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -32,6 +34,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.habittracker.app.service.SupabaseSyncService
@@ -79,6 +83,7 @@ fun AuthScreen(
     var isSignUp by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     var displayName by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
@@ -234,6 +239,17 @@ fun AuthScreen(
         }
 
         // Form Card
+        val fieldColors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = PrimaryText,
+            unfocusedTextColor = PrimaryText,
+            focusedContainerColor = PageGround,
+            unfocusedContainerColor = PageGround,
+            focusedBorderColor = CobaltBlue,
+            unfocusedBorderColor = Hairline,
+            focusedPlaceholderColor = MutedText,
+            unfocusedPlaceholderColor = MutedText,
+            cursorColor = CobaltBlue
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -249,6 +265,7 @@ fun AuthScreen(
                     onValueChange = { displayName = it },
                     placeholder = { Text("e.g. Alex Rivera") },
                     singleLine = true,
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(14.dp))
@@ -261,6 +278,7 @@ fun AuthScreen(
                 onValueChange = { email = it },
                 placeholder = { Text("name@example.com") },
                 singleLine = true,
+                colors = fieldColors,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -274,7 +292,17 @@ fun AuthScreen(
                 onValueChange = { password = it },
                 placeholder = { Text("••••••••") },
                 singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
+                colors = fieldColors,
+                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showPassword = !showPassword }) {
+                        Icon(
+                            imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = if (showPassword) "Hide password" else "Show password",
+                            tint = MutedText
+                        )
+                    }
+                },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth()
             )

@@ -141,8 +141,10 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 3) {
                 if isEditingName {
                     HStack {
-                        TextField("Display Name", text: $displayName)
+                        TextField("", text: $displayName, prompt: Text("Display Name").foregroundStyle(Color.mutedText))
                             .font(.hostGrotesk(.semibold, size: 16))
+                            .foregroundStyle(Color.primaryText)
+                            .tint(Color.cobaltBlue)
                             .textFieldStyle(.plain)
 
                         Button("Done") {
