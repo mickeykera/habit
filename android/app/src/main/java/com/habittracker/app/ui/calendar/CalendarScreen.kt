@@ -55,7 +55,6 @@ import com.habittracker.app.data.HabitLog
 import com.habittracker.app.data.HabitType
 import com.habittracker.app.domain.StreakCalculator
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
@@ -540,7 +539,7 @@ fun CalendarScreen(
                 Text("${completedHabitsForSelectedDay.size} completed", fontSize = 12.sp, color = MutedText)
             }
             Spacer(modifier = Modifier.height(8.dp))
-            if (completedHabitsForSelectedDay.isEmpty && slippedHabitsForSelectedDay.isEmpty()) {
+            if (completedHabitsForSelectedDay.isEmpty() && slippedHabitsForSelectedDay.isEmpty()) {
                 Text(
                     text = "No habits data for this date",
                     fontSize = 13.sp,
