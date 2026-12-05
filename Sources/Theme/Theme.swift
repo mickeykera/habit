@@ -59,6 +59,8 @@ extension Color {
     static let royalBlue = Color(red: 0x2E / 255.0, green: 0x5B / 255.0, blue: 0xFF / 255.0)
     /// Label on royal blue accent (#FCFCFD)
     static let cobaltLabel = Color(red: 0xFC / 255.0, green: 0xFC / 255.0, blue: 0xFD / 255.0)
+    /// Negative / slip red (#DC2626)
+    static let negativeRed = Color(red: 0xDC / 255.0, green: 0x26 / 255.0, blue: 0x26 / 255.0)
     /// Subtle hairline for controls/inputs (#E0E0DF)
     static let hairline = Color(red: 0xE0 / 255.0, green: 0xE0 / 255.0, blue: 0xDF / 255.0)
 
