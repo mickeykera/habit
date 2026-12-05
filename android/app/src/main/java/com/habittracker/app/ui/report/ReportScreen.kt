@@ -563,6 +563,7 @@ private fun SummaryHeroCard(
     dailyBars: List<Float>,
     barLabels: List<String>
 ) {
+    val reducedMotion = rememberReducedMotion()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -589,7 +590,6 @@ private fun SummaryHeroCard(
                 Text(subtitle, fontSize = 12.sp, color = SecondaryText)
             }
 
-            val reducedMotion = rememberReducedMotion()
             val animatedSweep by animateFloatAsState(
                 targetValue = (percent.coerceIn(0, 100) / 100f) * 360f,
                 animationSpec = tween(
