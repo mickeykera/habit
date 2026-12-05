@@ -1,0 +1,181 @@
+import Foundation
+import HealthKit
+import Observation
+
+@MainActor
+@Observable
+final class HealthDataManager {
+    var isAvailable: Bool = HKHealthStore.isHealthDataAvailable()
+    var hasRequestedAuthorization: Bool = false
+    var statusMessage: String = "Connect Apple Health to sync moods & stress metrics."
+    var todayStressAverage: Int? = nil
+    var yesterdayStressAverage: Int? = nil
+    var restingHeartRateBpm: Int? = nil
+    var hrvTrendPoints: [(date: Date, ms: Double)] = []
+    var stressCalendarByDate: [Date: Int] = [:]
+    var syncedMoodsByDate: [Date: String] = [:]
+    var isSyncing: Bool = false
+
+    private let healthStore = HKHealthStore()
+
+    private var readTypes: Set<HKObjectType> {
+        var types: Set<HKObjectType> = []
+        if let hr = HKObjectType.quantityType(forIdentifier: .heartRate) { types.insert(hr) }
+        if let rhr = HKObjectType.quantityType(forIdentifier: .restingHeartRate) { types.insert(rhr) }
+        if let hrv = HKObjectType.quantityType(forIdentifier: .heartRateVariabilitySDNN) { types.insert(hrv) }
+        if let mindful = HKObjectType.categoryType(forIdentifier: .mindfulSession) { types.insert(mindful) }
+        if let sleep = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) { types.insert(sleep) }
+        if #available(iOS 18.0, *) {
+            types.insert(HKObjectType.stateOfMindType())
+        }
+        return types
+    }
+
+    func requestAccessAndSync() async {
+        guard HKHealthStore.isHealthDataAvailable() else {
+            isAvailable = false
+            statusMessage = "Apple Health is unavailable on this device."
+            return
+        }
+
+        isSyncing = true
+        defer { isSyncing = false }
+
+        do {
+            try await healthStore.requestAuthorization(toShare: [], read: readTypes)
+            hasRequestedAuthorization = true
+            await refreshHealthMetrics()
+        } catch {
+            statusMessage = "Health permission denied or unavailable: \(error.localizedDescription)"
+        }
+    }
+
+    func refreshHealthMetrics() async {
+        guard HKHealthStore.isHealthDataAvailable() else { return }
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        let start30d = calendar.date(byAdding: .day, value: -29, to: today) ?? today
+
+        async let hrvSamples = fetchQuantitySamples(identifier: .heartRateVariabilitySDNN, unit: HKUnit.secondUnit(with: .milli), since: start30d)
+        async let rhrSamples = fetchQuantitySamples(identifier: .restingHeartRate, unit: HKUnit.count().unitDivided(by: .minute()), since: start30d)
+        async let hrSamples = fetchQuantitySamples(identifier: .heartRate, unit: HKUnit.count().unitDivided(by: .minute()), since: yesterday)
+        async let moods = fetchStateOfMindMoods(since: calendar.date(byAdding: .day, value: -6, to: today) ?? today)
+
+        let (hrvs, rhrs, hrs, fetchedMoods) = await (hrvSamples, rhrSamples, hrSamples, moods)
+
+        var hrvByDay: [Date: [Double]] = [:]
+        for item in hrvs {
+            let d = calendar.startOfDay(for: item.date)
+            hrvByDay[d, default: []].append(item.value)
+        }
+
+        var hrByDay: [Date: [Double]] = [:]
+        for item in hrs {
+            let d = calendar.startOfDay(for: item.date)
+            hrByDay[d, default: []].append(item.value)
+        }
+
+        var latestRhr: Int? = rhrs.sorted(by: { $0.date < $1.date }).last.map { Int(round($0.value)) }
+        if latestRhr == nil && !hrs.isEmpty {
+            let sorted = hrs.map(\.value).sorted()
+            let quarter = sorted.prefix(max(1, sorted.count / 4))
+            latestRhr = Int(round(quarter.reduce(0, +) / Double(quarter.count)))
+        }
+        restingHeartRateBpm = latestRhr
+
+        func stress(for day: Date) -> Int? {
+            if let values = hrvByDay[day], !values.isEmpty {
+                let avg = values.reduce(0, +) / Double(values.count)
+                let clamped = min(max(avg, 10), 100)
+                let score = Int(round(100.0 - (clamped - 10.0) * (80.0 / 90.0)))
+                return min(max(score, 12), 95)
+            }
+            if let values = hrByDay[day], !values.isEmpty {
+                let avg = values.reduce(0, +) / Double(values.count)
+                let base = Double(latestRhr ?? 64)
+                let score = Int(round(25.0 + max(0, avg - base) * 1.6))
+                return min(max(score, 15), 95)
+            }
+            return nil
+        }
+
+        var calMap: [Date: Int] = [:]
+        var trend: [(date: Date, ms: Double)] = []
+        var moodsMap = fetchedMoods
+
+        for offset in 0..<30 {
+            if let d = calendar.date(byAdding: .day, value: offset, to: start30d) {
+                if let vals = hrvByDay[d], !vals.isEmpty {
+                    let avg = vals.reduce(0, +) / Double(vals.count)
+                    trend.append((date: d, ms: avg))
+                }
+                if let s = stress(for: d) {
+                    calMap[d] = s
+                    if moodsMap[d] == nil && offset >= 23 {
+                        if s <= 30 { moodsMap[d] = "😊" }
+                        else if s <= 50 { moodsMap[d] = "🙂" }
+                        else if s <= 70 { moodsMap[d] = "😐" }
+                        else { moodsMap[d] = "😔" }
+                    }
+                }
+            }
+        }
+
+        hrvTrendPoints = trend
+        stressCalendarByDate = calMap
+        syncedMoodsByDate = moodsMap
+        todayStressAverage = stress(for: today)
+        yesterdayStressAverage = stress(for: yesterday)
+
+        if todayStressAverage == nil && yesterdayStressAverage == nil && restingHeartRateBpm == nil && moodsMap.isEmpty {
+            statusMessage = "Connected to Apple Health. No recent HRV, heart rate, or mood records yet."
+        } else {
+            statusMessage = "Synced with Apple Health"
+        }
+    }
+
+    private func fetchQuantitySamples(
+        identifier: HKQuantityTypeIdentifier,
+        unit: HKUnit,
+        since startDate: Date
+    ) async -> [(date: Date, value: Double)] {
+        guard let qType = HKObjectType.quantityType(forIdentifier: identifier) else { return [] }
+        let predicate = HKQuery.predicateForSamples(withStart: startDate, end: .now, options: .strictStartDate)
+        return await withCheckedContinuation { continuation in
+            let query = HKSampleQuery(sampleType: qType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, _ in
+                let results = (samples as? [HKQuantitySample])?.map {
+                    (date: $0.startDate, value: $0.quantity.doubleValue(for: unit))
+                } ?? []
+                continuation.resume(returning: results)
+            }
+            healthStore.execute(query)
+        }
+    }
+
+    private func fetchStateOfMindMoods(since startDate: Date) async -> [Date: String] {
+        guard #available(iOS 18.0, *) else { return [:] }
+        let predicate = HKQuery.predicateForSamples(withStart: startDate, end: .now, options: .strictStartDate)
+        let cal = Calendar.current
+        return await withCheckedContinuation { continuation in
+            let query = HKSampleQuery(sampleType: HKObjectType.stateOfMindType(), predicate: predicate, limit: 100, sortDescriptors: nil) { _, samples, _ in
+                var map: [Date: String] = [:]
+                if let states = samples as? [HKStateOfMind] {
+                    for s in states {
+                        let d = cal.startOfDay(for: s.startDate)
+                        let v = s.valence
+                        let emoji: String
+                        if v >= 0.45 { emoji = "😊" }
+                        else if v >= 0.1 { emoji = "🙂" }
+                        else if v >= -0.2 { emoji = "😐" }
+                        else if v >= -0.6 { emoji = "😔" }
+                        else { emoji = "😴" }
+                        map[d] = emoji
+                    }
+                }
+                continuation.resume(returning: map)
+            }
+            healthStore.execute(query)
+        }
+    }
+}

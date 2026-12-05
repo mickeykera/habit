@@ -33,6 +33,8 @@ struct AddHabitSheet: View {
     @State private var showNewGroupAlert: Bool = false
     @State private var newGroupText: String = ""
     @State private var customGroups: [String] = []
+    @State private var selectedTags: Set<String> = []
+    @State private var customTagInput: String = ""
 
     @State private var habitType: HabitType = .build
     @State private var goalPeriodType: String = "day"
@@ -127,6 +129,7 @@ struct AddHabitSheet: View {
                     habitDescription = habit.habitDescription
                     customIcon = habit.customIcon
                     groupName = habit.groupName.isEmpty ? "General" : habit.groupName
+                    selectedTags = Set(habit.tags)
                     habitType = habit.type
                     goalPeriodType = habit.goalPeriodType
                     goalPeriodDaysText = "\(habit.goalPeriodDays)"
@@ -362,7 +365,7 @@ struct AddHabitSheet: View {
                         }
                     }
 
-                    // 2. Group System
+                    // 2. Group System & Habit Tags (Pro)
                     formCard(title: "Group") {
                         FlowLayout(spacing: 6) {
                             ForEach(availableGroups, id: \.self) { grp in
@@ -388,6 +391,51 @@ struct AddHabitSheet: View {
                                 .overlay(Capsule().stroke(Color.cobaltBlue.opacity(0.4), lineWidth: 1))
                             }
                             .buttonStyle(.plain)
+                        }
+                    }
+
+                    formCard(title: subscriptionManager.isSubscribed ? "Habit Tags" : "Habit Tags · PRO") {
+                        let baseTags = ["Essential", "Focus", "Energy", "Wellness", "Career"]
+                        let allTags = Array(Set(baseTags + Array(selectedTags))).sorted()
+                        FlowLayout(spacing: 6) {
+                            ForEach(allTags, id: \.self) { tag in
+                                let isSel = selectedTags.contains(tag)
+                                selectPill(label: "#\(tag)", selected: isSel) {
+                                    if !subscriptionManager.isSubscribed {
+                                        showPaywall = true
+                                    } else if isSel {
+                                        selectedTags.remove(tag)
+                                    } else {
+                                        selectedTags.insert(tag)
+                                    }
+                                }
+                            }
+                        }
+                        if subscriptionManager.isSubscribed {
+                            HStack(spacing: 6) {
+                                TextField("Add custom tag", text: $customTagInput)
+                                    .font(.hostGrotesk(.regular, size: 13))
+                                    .padding(9)
+                                    .background(Color.pageGround)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.hairline, lineWidth: 1))
+                                Button("Add") {
+                                    let t = customTagInput.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
+                                    if !t.isEmpty {
+                                        selectedTags.insert(t)
+                                        customTagInput = ""
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(Color.cobaltBlue)
+                                .disabled(customTagInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                        } else {
+                            Button("Upgrade to Pro to tag and organize habits") {
+                                showPaywall = true
+                            }
+                            .font(.hostGrotesk(.regular, size: 11))
+                            .foregroundStyle(Color.cobaltBlue)
                         }
                     }
 
@@ -916,6 +964,7 @@ struct AddHabitSheet: View {
             habit.habitDescription = habitDescription.trimmingCharacters(in: .whitespacesAndNewlines)
             habit.customIcon = customIcon
             habit.groupName = groupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "General" : groupName
+            habit.tags = Array(selectedTags).sorted()
             habit.type = habitType
             habit.goalPeriodType = goalPeriodType
             habit.goalPeriodDays = resolvedGoalDays
@@ -940,6 +989,7 @@ struct AddHabitSheet: View {
                 habitDescription: habitDescription.trimmingCharacters(in: .whitespacesAndNewlines),
                 customIcon: customIcon,
                 groupName: groupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "General" : groupName,
+                tags: Array(selectedTags).sorted(),
                 type: habitType,
                 goalPeriodType: goalPeriodType,
                 goalPeriodDays: resolvedGoalDays,

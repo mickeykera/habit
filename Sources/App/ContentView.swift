@@ -40,7 +40,13 @@ struct ContentView: View {
     @State private var showPaywallSheet = false
     @AppStorage("checkInMethod") private var checkInMethod: String = "tap"
     @AppStorage("hasChosenCheckInMethod") private var hasChosenCheckInMethod: Bool = false
+    @AppStorage("wallpaperTheme") private var wallpaperTheme: String = "default"
+    @AppStorage("safeLockEnabled") private var safeLockEnabled: Bool = false
+    @AppStorage("safeLockPin") private var safeLockPin: String = ""
     @State private var showCheckInPrompt = false
+    @State private var isSafeLockUnlocked = false
+    @State private var safeLockAttempt = ""
+    @State private var safeLockError = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -91,6 +97,53 @@ struct ContentView: View {
             }
         }
         .background(Color.pageGround.ignoresSafeArea())
+        .id("wallpaper-\(wallpaperTheme)")
+        .overlay {
+            if safeLockEnabled && safeLockPin.count == 4 && !isSafeLockUnlocked {
+                ZStack {
+                    Color.pageGround.ignoresSafeArea()
+                    VStack(spacing: 16) {
+                        Image(systemName: "lock.shield.fill")
+                            .font(.system(size: 38))
+                            .foregroundStyle(Color.cobaltBlue)
+                        Text("SafeLock")
+                            .font(.hostGrotesk(.bold, size: 22))
+                            .foregroundStyle(Color.primaryText)
+                        Text("Enter your 4-digit PIN to unlock HabitTracker")
+                            .font(.hostGrotesk(.regular, size: 13))
+                            .foregroundStyle(Color.mutedText)
+                        SecureField("4-digit PIN", text: $safeLockAttempt)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.center)
+                            .padding(12)
+                            .frame(width: 160)
+                            .background(Color.cardSurface)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        if safeLockError {
+                            Text("Incorrect PIN")
+                                .font(.hostGrotesk(.medium, size: 12))
+                                .foregroundStyle(Color.negativeRed)
+                        }
+                        Button("Unlock") {
+                            if safeLockAttempt == safeLockPin {
+                                isSafeLockUnlocked = true
+                                safeLockError = false
+                                safeLockAttempt = ""
+                            } else {
+                                safeLockError = true
+                            }
+                        }
+                        .font(.hostGrotesk(.semibold, size: 15))
+                        .foregroundStyle(Color.cobaltLabel)
+                        .padding(.horizontal, 28)
+                        .padding(.vertical, 10)
+                        .background(Color.cobaltBlue)
+                        .clipShape(Capsule())
+                    }
+                    .padding(24)
+                }
+            }
+        }
         .sheet(isPresented: $showAddHabitSheet) {
             AddHabitSheet()
         }

@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,11 +28,17 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -72,6 +80,7 @@ import com.habittracker.app.theme.ReverseBevel
 import com.habittracker.app.theme.SecondaryText
 import com.habittracker.app.theme.TopLightBevel
 import com.habittracker.app.theme.WellBrush
+import com.habittracker.app.theme.applyWallpaperTheme
 import com.habittracker.app.ui.auth.AuthScreen
 import com.habittracker.app.ui.calendar.CalendarScreen
 import com.habittracker.app.ui.components.CheckInMethodDialog
@@ -164,6 +173,17 @@ fun MainScreen(
     }
     var showCheckInMethodPrompt by remember {
         mutableStateOf(!prefs.getBoolean("has_chosen_check_in_method", false))
+    }
+    var isSafeLockUnlocked by remember {
+        val enabled = prefs.getBoolean("safelock_enabled", false)
+        val pin = prefs.getString("safelock_pin", "") ?: ""
+        mutableStateOf(!(enabled && pin.length == 4))
+    }
+    var safeLockAttempt by remember { mutableStateOf("") }
+    var safeLockError by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        applyWallpaperTheme(prefs.getString("wallpaper_theme", "default") ?: "default")
     }
 
     fun commitNewHabit(newHabit: Habit) {
@@ -289,10 +309,20 @@ fun MainScreen(
                 label = "tabCrossfade"
             ) { targetIndex ->
                 when (targetIndex) {
-                    0 -> TodayScreen(habitDao, syncService = syncService, onOpenAdd = { showAddHabitDialog = true })
+                    0 -> TodayScreen(
+                        habitDao = habitDao,
+                        syncService = syncService,
+                        isSubscribed = isSubscribed,
+                        onOpenPaywall = { showPaywallDialog = true },
+                        onOpenAdd = { showAddHabitDialog = true }
+                    )
                     1 -> CalendarScreen(habitDao, onOpenAdd = { showAddHabitDialog = true })
                     2 -> FriendsScreen(syncService, habitDao)
-                    3 -> ReportScreen(habitDao)
+                    3 -> ReportScreen(
+                        habitDao = habitDao,
+                        isSubscribed = isSubscribed,
+                        onOpenPaywall = { showPaywallDialog = true }
+                    )
                     4 -> SettingsScreen(
                         habitDao = habitDao,
                         syncService = syncService,
@@ -308,6 +338,8 @@ fun MainScreen(
         if (showAddHabitDialog) {
             AddHabitDialog(
                 existingGroups = allHabits.map { it.groupName }.distinct(),
+                isSubscribed = isSubscribed,
+                onOpenPaywall = { showPaywallDialog = true },
                 onDismiss = { showAddHabitDialog = false },
                 onSave = { newHabit ->
                     showAddHabitDialog = false
@@ -360,6 +392,53 @@ fun MainScreen(
                 subscriptionManager = subscriptionManager,
                 onDismiss = { showPaywallDialog = false }
             )
+        }
+
+        if (!isSafeLockUnlocked) {
+            val expectedPin = prefs.getString("safelock_pin", "") ?: ""
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(PageGround)
+                    .clickable(enabled = false) {},
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(36.dp))
+                    Text("SafeLock", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = com.habittracker.app.theme.PrimaryText)
+                    Text("Enter your 4-digit PIN to unlock HabitTracker", fontSize = 13.sp, color = MutedText)
+                    OutlinedTextField(
+                        value = safeLockAttempt,
+                        onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) safeLockAttempt = it },
+                        label = { Text("4-digit PIN") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.width(180.dp)
+                    )
+                    if (safeLockError) {
+                        Text("Incorrect PIN", fontSize = 12.sp, color = com.habittracker.app.theme.NegativeRed)
+                    }
+                    Button(
+                        onClick = {
+                            if (safeLockAttempt == expectedPin) {
+                                isSafeLockUnlocked = true
+                                safeLockError = false
+                                safeLockAttempt = ""
+                            } else {
+                                safeLockError = true
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
+                        shape = CircleShape
+                    ) {
+                        Text("Unlock", color = CobaltLabel)
+                    }
+                }
+            }
         }
     }
 }

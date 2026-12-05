@@ -49,9 +49,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.habittracker.app.data.Habit
 import com.habittracker.app.data.HabitDao
+import com.habittracker.app.data.HabitLog
 import com.habittracker.app.data.HabitType
 import com.habittracker.app.domain.StreakCalculator
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
 import com.habittracker.app.theme.CobaltLabel
@@ -102,16 +107,32 @@ fun CalendarScreen(
     }
 
     val logsByHabit = remember(allLogs) { allLogs.groupBy { it.habitId } }
-    val completedKeys = remember(allLogs) {
-        allLogs.filter { it.isCompleted }.map { it.habitId to it.dateString }.toSet()
+    val logsByHabitDate = remember(allLogs) {
+        allLogs.associateBy { it.habitId to it.dateString }
+    }
+    val today = remember { LocalDate.now() }
+
+    fun isCompletedOnDate(habit: Habit, date: LocalDate): Boolean {
+        val log = logsByHabitDate[habit.id to date.toString()]
+        if (habit.habitType == HabitType.QUIT) {
+            if (log?.isSlip == true) return false
+            val createdDate = Instant.ofEpochMilli(habit.createdAt).atZone(ZoneId.systemDefault()).toLocalDate()
+            if (date.isBefore(createdDate) && log == null) return false
+            if (date.isAfter(today)) return false
+            return true
+        }
+        return log?.isCompleted == true
+    }
+
+    fun hasSlipOnDate(habit: Habit, date: LocalDate): Boolean {
+        if (habit.habitType != HabitType.QUIT) return false
+        return logsByHabitDate[habit.id to date.toString()]?.isSlip == true
     }
 
     fun completionRateForDate(date: LocalDate): Double {
-        val weekday = date.dayOfWeek.value % 7
-        val scheduled = filteredHabits.filter { it.isScheduledOn(weekday) }
+        val scheduled = filteredHabits.filter { it.isScheduledOnDate(date) }
         if (scheduled.isEmpty()) return 0.0
-        val dateStr = date.toString()
-        val done = scheduled.count { (it.id to dateStr) in completedKeys }
+        val done = scheduled.count { isCompletedOnDate(it, date) }
         return done.toDouble() / scheduled.size
     }
 
@@ -122,12 +143,10 @@ fun CalendarScreen(
 
         for (dayNum in 1..daysInMonth) {
             val date = currentMonth.atDay(dayNum)
-            val weekday = date.dayOfWeek.value % 7
-            val scheduled = filteredHabits.filter { it.isScheduledOn(weekday) }
+            val scheduled = filteredHabits.filter { it.isScheduledOnDate(date) }
             if (scheduled.isNotEmpty()) {
                 totalScheduled += scheduled.size
-                val dateStr = date.toString()
-                val done = scheduled.count { (it.id to dateStr) in completedKeys }
+                val done = scheduled.count { isCompletedOnDate(it, date) }
                 totalDone += done
                 if (done == scheduled.size) perfectDays++
             }
@@ -136,7 +155,10 @@ fun CalendarScreen(
         val monthlyRate = if (totalScheduled > 0) totalDone.toDouble() / totalScheduled else 0.0
         val filteredIds = filteredHabits.map { it.id }.toSet()
         val relevantLogs = allLogs.filter { it.habitId in filteredIds }
-        val overallDone = relevantLogs.count { it.isCompleted }
+        val overallDone = relevantLogs.count { log ->
+            val h = filteredHabits.firstOrNull { it.id == log.habitId }
+            if (h?.habitType == HabitType.QUIT) !log.isSlip else log.isCompleted
+        }
         val overallRate = if (relevantLogs.isEmpty()) monthlyRate else overallDone.toDouble() / relevantLogs.size
         val bestStreak = filteredHabits.maxOfOrNull { h ->
             StreakCalculator.calculateStreak(h, LocalDate.now(), logsByHabit[h.id].orEmpty())
@@ -153,9 +175,13 @@ fun CalendarScreen(
         )
     }
 
-    val selectedDateString = selectedDay.toString()
-    val completedHabitsForSelectedDay = remember(filteredHabits, completedKeys, selectedDateString) {
-        filteredHabits.filter { (it.id to selectedDateString) in completedKeys }
+    val completedHabitsForSelectedDay = remember(filteredHabits, logsByHabitDate, selectedDay) {
+        filteredHabits.filter { habit ->
+            habit.isScheduledOnDate(selectedDay) && isCompletedOnDate(habit, selectedDay)
+        }
+    }
+    val slippedHabitsForSelectedDay = remember(filteredHabits, logsByHabitDate, selectedDay) {
+        filteredHabits.filter { habit -> hasSlipOnDate(habit, selectedDay) }
     }
 
     Column(
@@ -514,7 +540,7 @@ fun CalendarScreen(
                 Text("${completedHabitsForSelectedDay.size} completed", fontSize = 12.sp, color = MutedText)
             }
             Spacer(modifier = Modifier.height(8.dp))
-            if (completedHabitsForSelectedDay.isEmpty()) {
+            if (completedHabitsForSelectedDay.isEmpty && slippedHabitsForSelectedDay.isEmpty()) {
                 Text(
                     text = "No habits data for this date",
                     fontSize = 13.sp,
@@ -538,7 +564,12 @@ fun CalendarScreen(
                             Icon(HabitIconResolver.iconFor(habit), contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(12.dp))
                         }
                         Spacer(modifier = Modifier.size(10.dp))
-                        Text(habit.title, fontSize = 14.sp, color = PrimaryText, modifier = Modifier.weight(1f))
+                        Text(
+                            text = if (habit.habitType == HabitType.QUIT) "${habit.title} (Clean)" else habit.title,
+                            fontSize = 14.sp,
+                            color = PrimaryText,
+                            modifier = Modifier.weight(1f)
+                        )
                         Box(
                             modifier = Modifier
                                 .size(20.dp)
@@ -548,6 +579,27 @@ fun CalendarScreen(
                         ) {
                             Icon(Icons.Default.Check, contentDescription = null, tint = CobaltLabel, modifier = Modifier.size(11.dp))
                         }
+                    }
+                }
+                slippedHabitsForSelectedDay.forEach { habit ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFDC2626).copy(alpha = 0.12f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(HabitIconResolver.iconFor(habit), contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(12.dp))
+                        }
+                        Spacer(modifier = Modifier.size(10.dp))
+                        Text("${habit.title} (Slipped)", fontSize = 14.sp, color = Color(0xFFDC2626), modifier = Modifier.weight(1f))
+                        Text("✕", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
                     }
                 }
             }

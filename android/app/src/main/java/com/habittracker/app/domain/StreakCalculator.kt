@@ -48,6 +48,9 @@ object StreakCalculator {
                         if (log?.isCompleted == true) {
                             streak++
                             allowIncompleteToday = false
+                        } else if (log?.isSkipped == true) {
+                            // Skipped day preserves streak without counting against it
+                            allowIncompleteToday = false
                         } else if (allowIncompleteToday) {
                             allowIncompleteToday = false
                         } else {

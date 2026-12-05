@@ -9,9 +9,12 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.health.connect.client.PermissionController
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,8 +38,15 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Sync
@@ -46,11 +57,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,11 +76,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -75,10 +94,14 @@ import androidx.compose.ui.window.DialogProperties
 import com.habittracker.app.data.Habit
 import com.habittracker.app.data.HabitDao
 import com.habittracker.app.data.LocalJsonStore
+import com.habittracker.app.health.HealthDataManager
+import com.habittracker.app.health.HealthMetricsSnapshot
 import com.habittracker.app.monetization.AdManager
 import com.habittracker.app.monetization.AdminProGrantsDialog
 import com.habittracker.app.monetization.SubscriptionManager
 import com.habittracker.app.notifications.ReminderScheduler
+import com.habittracker.app.service.DailyQuote
+import com.habittracker.app.service.DailyQuotesService
 import com.habittracker.app.service.SupabaseSyncService
 import com.habittracker.app.ui.today.AddHabitDialog
 import java.time.DayOfWeek
@@ -98,6 +121,8 @@ import com.habittracker.app.theme.PrimaryText
 import com.habittracker.app.theme.ReverseBevel
 import com.habittracker.app.theme.SecondaryText
 import com.habittracker.app.theme.TopLightBevel
+import com.habittracker.app.theme.WallpaperTheme
+import com.habittracker.app.theme.applyWallpaperTheme
 import com.habittracker.app.theme.WellBrush
 import com.habittracker.app.ui.components.HairlineDivider
 import com.habittracker.app.ui.components.WheelTimePickerDialog
@@ -131,6 +156,9 @@ fun SettingsScreen(
     var showNameDialog by remember { mutableStateOf(false) }
     var newDisplayName by remember { mutableStateOf(syncService.displayName) }
     var editingHabit by remember { mutableStateOf<Habit?>(null) }
+    var showDailyQuotesDialog by remember { mutableStateOf(false) }
+    var showWallpaperDialog by remember { mutableStateOf(false) }
+    var showSafeLockDialog by remember { mutableStateOf(false) }
 
     val prefs = remember { context.getSharedPreferences("habit_tracker_prefs", Context.MODE_PRIVATE) }
     var hapticsEnabled by remember { mutableStateOf(prefs.getBoolean("haptics_enabled", true)) }
@@ -138,11 +166,81 @@ fun SettingsScreen(
     var dailyReminderEnabled by remember { mutableStateOf(prefs.getBoolean("daily_reminder_enabled", false)) }
     var dailyReminderHour by remember { mutableIntStateOf(prefs.getInt("daily_reminder_hour", 9)) }
     var dailyReminderMinute by remember { mutableIntStateOf(prefs.getInt("daily_reminder_minute", 0)) }
+    var wallpaperTheme by remember { mutableStateOf(prefs.getString("wallpaper_theme", "default") ?: "default") }
+    var safeLockEnabled by remember { mutableStateOf(prefs.getBoolean("safelock_enabled", false)) }
+    var safeLockPin by remember { mutableStateOf(prefs.getString("safelock_pin", "") ?: "") }
+    var healthSnapshot by remember { mutableStateOf(HealthMetricsSnapshot()) }
+    var isHealthSyncing by remember { mutableStateOf(false) }
     val weekStartKey = remember {
         LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString()
     }
+    val weekStartDate = remember(weekStartKey) { LocalDate.parse(weekStartKey) }
     val allHabits by habitDao.getAllHabitsFlow().collectAsState(initial = emptyList())
     val allLogs by habitDao.getAllLogs().collectAsState(initial = emptyList())
+
+    val moods = remember {
+        mutableStateMapOf<Int, String>().apply {
+            for (i in 0..6) {
+                prefs.getString("mood_${weekStartKey}_$i", null)?.let { put(i, it) }
+            }
+        }
+    }
+
+    suspend fun refreshHealthData() {
+        isHealthSyncing = true
+        val snapshot = HealthDataManager.fetchMetrics(context)
+        healthSnapshot = snapshot
+        if (snapshot.syncedMoodsByDate.isNotEmpty()) {
+            snapshot.syncedMoodsByDate.forEach { (date, emoji) ->
+                for (i in 0..6) {
+                    if (weekStartDate.plusDays(i.toLong()) == date && moods[i] == null) {
+                        moods[i] = emoji
+                        prefs.edit().putString("mood_${weekStartKey}_$i", emoji).apply()
+                    }
+                }
+            }
+        }
+        isHealthSyncing = false
+    }
+
+    val healthPermissionLauncher = rememberLauncherForActivityResult(
+        contract = PermissionController.createRequestPermissionResultContract()
+    ) { granted ->
+        scope.launch {
+            refreshHealthData()
+            if (granted.isEmpty()) {
+                Toast.makeText(context, "Health Connect permission required to read mood & stress metrics.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshHealthData()
+    }
+
+    fun requestOrSyncHealth() {
+        scope.launch {
+            if (!HealthDataManager.isAvailable(context)) {
+                healthSnapshot = HealthMetricsSnapshot(
+                    isAvailable = false,
+                    hasPermission = false,
+                    statusMessage = "Health Connect is not installed or unavailable on this device."
+                )
+                Toast.makeText(context, "Health Connect not available on this device.", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val alreadyGranted = HealthDataManager.hasPermissions(context)
+            if (!alreadyGranted) {
+                try {
+                    healthPermissionLauncher.launch(HealthDataManager.permissions)
+                } catch (_: Throwable) {
+                    Toast.makeText(context, "Unable to open Health Connect permissions.", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                refreshHealthData()
+            }
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -186,13 +284,6 @@ fun SettingsScreen(
         }
     }
 
-    val moods = remember {
-        mutableStateMapOf<Int, String>().apply {
-            for (i in 0..6) {
-                prefs.getString("mood_${weekStartKey}_$i", null)?.let { put(i, it) }
-            }
-        }
-    }
     val moodList = listOf("😊", "🙂", "😐", "😔", "😴")
     val dayLabels = listOf("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
 
@@ -223,7 +314,336 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
-            // Account (if signed in) or Sign Up (if not signed in) above all settings
+            // 1. TOP MODULE: Moods (Health Connect + Weekly Strip + Pro Mood Chart)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(CardSurface)
+                    .padding(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Moods", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText)
+                        Text(
+                            text = if (healthSnapshot.hasPermission) "Health Connect synced · Tap day to log" else "Sync moods from Health or tap day",
+                            fontSize = 11.sp,
+                            color = MutedText
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(CobaltBlue)
+                            .clickable(enabled = !isHealthSyncing) { requestOrSyncHealth() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Default.Favorite, contentDescription = null, tint = CobaltLabel, modifier = Modifier.size(12.dp))
+                            Text(
+                                text = when {
+                                    isHealthSyncing -> "Syncing..."
+                                    healthSnapshot.hasPermission -> "Sync Health"
+                                    else -> "Connect Health"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CobaltLabel
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    dayLabels.forEachIndexed { i, day ->
+                        val currentMood = moods[i]
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.clickable {
+                                val currentIdx = moodList.indexOf(currentMood)
+                                val nextMood: String? = if (currentIdx == -1) {
+                                    moodList[0]
+                                } else if (currentIdx + 1 < moodList.size) {
+                                    moodList[currentIdx + 1]
+                                } else {
+                                    null
+                                }
+                                if (nextMood != null) {
+                                    moods[i] = nextMood
+                                    prefs.edit().putString("mood_${weekStartKey}_$i", nextMood).apply()
+                                } else {
+                                    moods.remove(i)
+                                    prefs.edit().remove("mood_${weekStartKey}_$i").apply()
+                                }
+                                val moodDate = weekStartDate.plusDays(i.toLong()).toString()
+                                scope.launch {
+                                    LocalJsonStore.save(context, habitDao)
+                                    if (syncService.isConfigured) {
+                                        syncService.syncMood(moodDate, nextMood)
+                                    }
+                                }
+                            }
+                        ) {
+                            Text(day, fontSize = 11.sp, color = MutedText, fontWeight = FontWeight.Medium)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (currentMood != null) {
+                                            Modifier
+                                                .background(Color.White)
+                                                .border(1.dp, Hairline, CircleShape)
+                                        } else {
+                                            Modifier.background(Color.White)
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (currentMood != null) {
+                                    Text(currentMood, fontSize = 16.sp)
+                                } else {
+                                    Text("+", fontSize = 12.sp, color = MutedText)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (isSubscribed) {
+                    val moodCounts = moodList.map { emoji -> emoji to moods.values.count { it == emoji } }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("Mood Chart (Weekly Breakdown)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = SecondaryText)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            moodCounts.forEach { (emoji, count) ->
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(18.dp)
+                                            .height((8 + count * 8).dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(if (count > 0) CobaltBlue else Hairline)
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(emoji, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White)
+                            .border(1.dp, Hairline, RoundedCornerShape(8.dp))
+                            .clickable { onOpenPaywall() }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Default.Lock, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(13.dp))
+                            Text("Mood Chart · Unlock with Pro", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = PrimaryText)
+                        }
+                        Text("PRO", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CobaltBlue)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 2. SECOND MODULE: Stress Meter (Free Averages & Resting HR + Pro Calendar Summary & HRV Chart)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(CardSurface)
+                    .padding(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Default.MonitorHeart, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(16.dp))
+                        Text("Stress Meter", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText)
+                    }
+                    Text(
+                        text = if (healthSnapshot.hasPermission) "Health Linked" else "Grant Health Access",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CobaltBlue,
+                        modifier = Modifier.clickable { requestOrSyncHealth() }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(healthSnapshot.statusMessage, fontSize = 11.sp, color = MutedText)
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Free Metrics Row: Today's Average, Yesterday's Average, Resting Heart Rate
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StressMetricTile(
+                        modifier = Modifier.weight(1f),
+                        label = "Today's Avg",
+                        value = healthSnapshot.todayStressAverage?.toString() ?: "--"
+                    )
+                    StressMetricTile(
+                        modifier = Modifier.weight(1f),
+                        label = "Yesterday's Avg",
+                        value = healthSnapshot.yesterdayStressAverage?.toString() ?: "--"
+                    )
+                    StressMetricTile(
+                        modifier = Modifier.weight(1f),
+                        label = "Resting HR",
+                        value = healthSnapshot.restingHeartRateBpm?.let { "$it bpm" } ?: "--"
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (isSubscribed) {
+                    // Pro Unlocked: Stress Calendar Summary & HRV Chart
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Calendar Summary (30 Days)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText)
+                            Text("PRO ACTIVE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CobaltBlue)
+                        }
+
+                        val today = LocalDate.now()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            for (offset in 29 downTo 0) {
+                                val d = today.minusDays(offset.toLong())
+                                val score = healthSnapshot.stressCalendarByDate[d]
+                                val cellColor = when {
+                                    score == null -> CardSurface
+                                    score >= 70 -> Color(0xFFDC2626).copy(alpha = 0.78f)
+                                    score >= 45 -> Color(0xFFF59E0B).copy(alpha = 0.78f)
+                                    else -> Color(0xFF10B981).copy(alpha = 0.78f)
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(cellColor),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = score?.toString() ?: d.dayOfMonth.toString(),
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (score != null) Color.White else MutedText
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // HRV Chart (Pro)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("HRV Chart (ms)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText)
+                            val hrvPts = healthSnapshot.hrvTrendPoints
+                            if (hrvPts.isEmpty()) {
+                                Text("No HRV samples recorded in Health Connect yet.", fontSize = 11.sp, color = MutedText)
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.Bottom
+                                ) {
+                                    val maxHrv = hrvPts.maxOf { it.second }.coerceAtLeast(1.0)
+                                    hrvPts.takeLast(14).forEach { (_, ms) ->
+                                        val h = ((ms / maxHrv) * 44.0).toFloat().coerceAtLeast(6f)
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(h.dp)
+                                                .clip(RoundedCornerShape(3.dp))
+                                                .background(CobaltBlue)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Pro Locked Calendar Summary & HRV Chart
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White)
+                            .border(1.dp, Hairline, RoundedCornerShape(8.dp))
+                            .clickable { onOpenPaywall() }
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Default.Lock, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(14.dp))
+                                Text("Calendar Summary & HRV Chart", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText)
+                            }
+                            Text("UNLOCK PRO", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CobaltBlue)
+                        }
+                        Text(
+                            "Upgrade to Pro to unlock your 30-day Stress Calendar Summary and HRV Chart.",
+                            fontSize = 11.sp,
+                            color = MutedText
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Account (if signed in) or Sign Up (if not signed in)
             if (isAuthenticated) {
                 // Account Card (When Signed In)
                 Column(
@@ -417,89 +837,6 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Daily Mood Strip Card
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(CardSurface)
-                    .padding(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Daily Moods", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText)
-                    Text("Tap day to log", fontSize = 11.sp, color = MutedText)
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    dayLabels.forEachIndexed { i, day ->
-                        val currentMood = moods[i]
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable {
-                                val currentIdx = moodList.indexOf(currentMood)
-                                val nextMood: String? = if (currentIdx == -1) {
-                                    moodList[0]
-                                } else if (currentIdx + 1 < moodList.size) {
-                                    moodList[currentIdx + 1]
-                                } else {
-                                    null
-                                }
-                                if (nextMood != null) {
-                                    moods[i] = nextMood
-                                    prefs.edit().putString("mood_${weekStartKey}_$i", nextMood).apply()
-                                } else {
-                                    moods.remove(i)
-                                    prefs.edit().remove("mood_${weekStartKey}_$i").apply()
-                                }
-                                val moodDate = LocalDate.parse(weekStartKey).plusDays(i.toLong()).toString()
-                                scope.launch {
-                                    LocalJsonStore.save(context, habitDao)
-                                    if (syncService.isConfigured) {
-                                        syncService.syncMood(moodDate, nextMood)
-                                    }
-                                }
-                            }
-                        ) {
-                            Text(day, fontSize = 11.sp, color = MutedText, fontWeight = FontWeight.Medium)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .then(
-                                        if (currentMood != null) {
-                                            Modifier
-                                                .background(Color.White)
-                                                .border(1.dp, Hairline, CircleShape)
-                                        } else {
-                                            Modifier
-                                                .background(Color.White)
-                                        }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (currentMood != null) {
-                                    Text(currentMood, fontSize = 16.sp)
-                                } else {
-                                    Text("+", fontSize = 12.sp, color = MutedText)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
             // Settings Grouped Inset Card
             Column(
                 modifier = Modifier
@@ -528,6 +865,34 @@ fun SettingsScreen(
                         icon = Icons.Default.PersonAdd
                     ) {
                         showAdminGrantsDialog = true
+                    }
+                }
+                HairlineDivider(modifier = Modifier.padding(horizontal = 14.dp))
+                SettingsChevronRow(
+                    title = "Daily Quotes",
+                    subtitle = "Live internet inspiration",
+                    icon = Icons.Default.FormatQuote
+                ) {
+                    showDailyQuotesDialog = true
+                }
+                HairlineDivider(modifier = Modifier.padding(horizontal = 14.dp))
+                SettingsChevronRow(
+                    title = "Wallpapers",
+                    subtitle = WallpaperTheme.options.firstOrNull { it.id == wallpaperTheme }?.label ?: "Clean White",
+                    icon = Icons.Default.Palette
+                ) {
+                    showWallpaperDialog = true
+                }
+                HairlineDivider(modifier = Modifier.padding(horizontal = 14.dp))
+                SettingsChevronRow(
+                    title = "SafeLock",
+                    subtitle = if (safeLockEnabled) "PIN Protected" else if (isSubscribed) "Off" else "Pro",
+                    icon = Icons.Default.Security
+                ) {
+                    if (isSubscribed) {
+                        showSafeLockDialog = true
+                    } else {
+                        onOpenPaywall()
                     }
                 }
                 HairlineDivider(modifier = Modifier.padding(horizontal = 14.dp))
@@ -577,7 +942,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text("About HabitTracker", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText)
-                    Text("v1.0.0", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = SecondaryText)
+                    Text("v1.1", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = SecondaryText)
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
@@ -1095,6 +1460,203 @@ fun SettingsScreen(
         )
     }
 
+    if (showDailyQuotesDialog) {
+        var currentQuote by remember { mutableStateOf<DailyQuote?>(null) }
+        var isLoadingQuote by remember { mutableStateOf(true) }
+
+        LaunchedEffect(Unit) {
+            isLoadingQuote = true
+            currentQuote = DailyQuotesService.getDailyQuote(context, forceRefresh = false)
+            isLoadingQuote = false
+        }
+
+        AlertDialog(
+            onDismissRequest = { showDailyQuotesDialog = false },
+            containerColor = PageGround,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.FormatQuote, contentDescription = null, tint = CobaltBlue)
+                    Text("Daily Quotes", fontWeight = FontWeight.Bold, color = PrimaryText)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (isLoadingQuote) {
+                        Text("Searching the internet for today's quote...", fontSize = 13.sp, color = MutedText)
+                    } else if (currentQuote != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(CardSurface)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "\"${currentQuote!!.text}\"",
+                                fontSize = 16.sp,
+                                fontStyle = FontStyle.Italic,
+                                fontWeight = FontWeight.Medium,
+                                color = PrimaryText,
+                                lineHeight = 22.sp
+                            )
+                            Text(
+                                text = "— ${currentQuote!!.author}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CobaltBlue
+                            )
+                            Text(
+                                text = if (currentQuote!!.isLiveFromInternet) "Fetched from online quotes feed" else "Daily offline selection",
+                                fontSize = 10.sp,
+                                color = MutedText
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                isLoadingQuote = true
+                                currentQuote = DailyQuotesService.getDailyQuote(context, forceRefresh = true)
+                                isLoadingQuote = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("Find Another Quote Online", color = CobaltBlue)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDailyQuotesDialog = false }) {
+                    Text("Done", color = CobaltBlue)
+                }
+            }
+        )
+    }
+
+    if (showWallpaperDialog) {
+        AlertDialog(
+            onDismissRequest = { showWallpaperDialog = false },
+            containerColor = PageGround,
+            title = { Text("Wallpapers", fontWeight = FontWeight.Bold, color = PrimaryText) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WallpaperTheme.options.forEach { option ->
+                        val locked = option.isPro && !isSubscribed
+                        val selected = wallpaperTheme == option.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(CardSurface)
+                                .border(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) CobaltBlue else Hairline,
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .clickable {
+                                    if (locked) {
+                                        showWallpaperDialog = false
+                                        onOpenPaywall()
+                                    } else {
+                                        wallpaperTheme = option.id
+                                        prefs.edit().putString("wallpaper_theme", option.id).apply()
+                                        applyWallpaperTheme(option.id)
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(option.groundColor)
+                                        .border(1.dp, Hairline, CircleShape)
+                                )
+                                Text(option.label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = PrimaryText)
+                            }
+                            if (locked) {
+                                Text("PRO", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CobaltBlue)
+                            } else if (selected) {
+                                Text("Active", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = CobaltBlue)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showWallpaperDialog = false }) {
+                    Text("Done", color = CobaltBlue)
+                }
+            }
+        )
+    }
+
+    if (showSafeLockDialog) {
+        var pinInput by remember { mutableStateOf(safeLockPin) }
+        AlertDialog(
+            onDismissRequest = { showSafeLockDialog = false },
+            containerColor = PageGround,
+            title = { Text("SafeLock PIN", fontWeight = FontWeight.Bold, color = PrimaryText) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Protect HabitTracker with a 4-digit privacy PIN on launch.", fontSize = 13.sp, color = MutedText)
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) pinInput = it },
+                        label = { Text("4-Digit PIN") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (pinInput.length == 4) {
+                            safeLockPin = pinInput
+                            safeLockEnabled = true
+                            prefs.edit()
+                                .putString("safelock_pin", pinInput)
+                                .putBoolean("safelock_enabled", true)
+                                .apply()
+                            showSafeLockDialog = false
+                            Toast.makeText(context, "SafeLock PIN enabled", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Enter a 4-digit PIN", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue)
+                ) {
+                    Text("Enable Lock", color = CobaltLabel)
+                }
+            },
+            dismissButton = {
+                if (safeLockEnabled) {
+                    TextButton(onClick = {
+                        safeLockEnabled = false
+                        prefs.edit().putBoolean("safelock_enabled", false).apply()
+                        showSafeLockDialog = false
+                    }) {
+                        Text("Disable", color = Color(0xFFDC2626))
+                    }
+                } else {
+                    TextButton(onClick = { showSafeLockDialog = false }) {
+                        Text("Cancel", color = MutedText)
+                    }
+                }
+            }
+        )
+    }
+
     editingHabit?.let { habitToEdit ->
         AddHabitDialog(
             existingHabit = habitToEdit,
@@ -1110,6 +1672,25 @@ fun SettingsScreen(
                 editingHabit = null
             }
         )
+    }
+}
+
+@Composable
+private fun StressMetricTile(
+    modifier: Modifier = Modifier,
+    label: String,
+    value: String
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(label, fontSize = 10.sp, color = MutedText, fontWeight = FontWeight.Medium)
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(value, fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = PrimaryText)
     }
 }
 

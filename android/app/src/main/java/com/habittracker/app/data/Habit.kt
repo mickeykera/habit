@@ -46,6 +46,7 @@ data class Habit(
     val description: String = "",
     val customIcon: String = "", // "", "emoji:💧", or "icon:water_drop"
     val groupName: String = "General",
+    val tags: String = "", // Comma-separated habit tags (Pro feature)
     val type: String = HabitType.BUILD.value,
     val goalPeriodType: String = "day", // "day", "week", "month", "custom"
     val goalPeriodDays: Int = 1,
@@ -81,6 +82,11 @@ data class Habit(
     fun getMonthDayList(): List<Int> {
         if (monthDays.isBlank()) return emptyList()
         return monthDays.split(",").mapNotNull { it.trim().toIntOrNull() }
+    }
+
+    fun getTagList(): List<String> {
+        if (tags.isBlank()) return emptyList()
+        return tags.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
 
     fun isScheduledOn(zeroBasedWeekday: Int): Boolean {

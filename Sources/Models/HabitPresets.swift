@@ -1,6 +1,6 @@
 import Foundation
 
-enum class HabitPresetCategory: String, CaseIterable, Identifiable, Sendable {
+enum HabitPresetCategory: String, CaseIterable, Identifiable, Sendable {
     case popular = "Popular"
     case health = "Health"
     case sports = "Sports"

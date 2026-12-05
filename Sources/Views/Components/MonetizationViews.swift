@@ -390,37 +390,81 @@ struct SubscriptionPaywallSheet: View {
             .appending(" / year") ?? "$19.99 / year"
     }
 
+    private let proPerks: [String] = [
+        "Yearly Chart",
+        "Habit Reports",
+        "HRV Chart",
+        "Mood Chart",
+        "Stress Calendar Summary",
+        "Habit Tags",
+        "Cloud Sync",
+        "SafeLock",
+        "More Habit Charts",
+        "Wallpapers",
+        "Skip Habits",
+        "All Future Features"
+    ]
+
     var body: some View {
         NavigationStack {
-            VStack(spacing: 18) {
-                ZStack {
-                    Circle()
-                        .fill(Color.cobaltBlue.opacity(0.12))
-                        .frame(width: 64, height: 64)
+            ScrollView {
+                VStack(spacing: 16) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.cobaltBlue.opacity(0.12))
+                            .frame(width: 64, height: 64)
 
-                    Image(systemName: "crown.fill")
-                        .font(.system(size: 28))
-                        .foregroundStyle(Color.cobaltBlue)
-                }
-                .padding(.top, 12)
+                        Image(systemName: "crown.fill")
+                            .font(.system(size: 28))
+                            .foregroundStyle(Color.cobaltBlue)
+                    }
+                    .padding(.top, 8)
 
-                Text("HabitTracker Pro")
-                    .font(.hostGrotesk(.bold, size: 24))
-                    .foregroundStyle(Color.primaryText)
+                    Text("HabitTracker Pro")
+                        .font(.hostGrotesk(.bold, size: 24))
+                        .foregroundStyle(Color.primaryText)
 
-                if subscriptionManager.isSubscribed {
-                    VStack(spacing: 12) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(Color.green)
-                            Text("Your Pro subscription is active. All ads are disabled!")
-                                .font(.hostGrotesk(.medium, size: 14))
-                                .foregroundStyle(Color.primaryText)
+                    if subscriptionManager.isSubscribed {
+                        VStack(spacing: 12) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(Color.green)
+                                Text("Your Pro subscription is active. All features & ad-free mode are unlocked!")
+                                    .font(.hostGrotesk(.medium, size: 14))
+                                    .foregroundStyle(Color.primaryText)
+                            }
+                            .padding(14)
+                            .background(Color.cardSurface)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
                         }
-                        .padding(14)
-                        .background(Color.cardSurface)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    } else {
+                        Text("Unlock every analytics suite, health chart, customization & cloud backup with zero ads.")
+                            .font(.hostGrotesk(.regular, size: 14))
+                            .foregroundStyle(Color.secondaryText)
+                            .multilineTextAlignment(.center)
+                    }
 
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(proPerks, id: \.self) { perk in
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color.cobaltBlue)
+                                Text(perk)
+                                    .font(.hostGrotesk(.medium, size: 12))
+                                    .foregroundStyle(Color.primaryText)
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(Color.cardSurface)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.hairline, lineWidth: 1))
+                        }
+                    }
+
+                    if subscriptionManager.isSubscribed {
                         Button("Refresh Account Status") {
                             Task {
                                 await subscriptionManager.restorePurchases(syncService: syncService)
@@ -428,74 +472,67 @@ struct SubscriptionPaywallSheet: View {
                         }
                         .font(.hostGrotesk(.medium, size: 13))
                         .foregroundStyle(Color.cobaltBlue)
+                    } else {
+                        VStack(spacing: 10) {
+                            Button {
+                                Task {
+                                    await subscriptionManager.purchase(
+                                        productID: AppConfig.proYearlyProductID,
+                                        syncService: syncService
+                                    )
+                                }
+                            } label: {
+                                Text("Yearly Pro · \(yearlyPrice) (Best Value)")
+                                    .font(.hostGrotesk(.semibold, size: 15))
+                                    .foregroundStyle(Color.cobaltLabel)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 14)
+                                    .background(Color.cobaltBlue)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(AppPillButtonStyle())
+                            .disabled(subscriptionManager.isLoading)
+
+                            Button {
+                                Task {
+                                    await subscriptionManager.purchase(
+                                        productID: AppConfig.proMonthlyProductID,
+                                        syncService: syncService
+                                    )
+                                }
+                            } label: {
+                                Text("Monthly Pro · \(monthlyPrice)")
+                                    .font(.hostGrotesk(.medium, size: 15))
+                                    .foregroundStyle(Color.primaryText)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 14)
+                                    .background(Color.cardSurface)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.hairline, lineWidth: 1))
+                            }
+                            .buttonStyle(AppPillButtonStyle())
+                            .disabled(subscriptionManager.isLoading)
+
+                            Button("Restore Purchases") {
+                                Task {
+                                    await subscriptionManager.restorePurchases(syncService: syncService)
+                                }
+                            }
+                            .font(.hostGrotesk(.medium, size: 13))
+                            .foregroundStyle(Color.cobaltBlue)
+                            .padding(.top, 4)
+                        }
                     }
-                } else {
-                    Text("Remove top & bottom ad banners and add unlimited habits with zero popup ads.")
-                        .font(.hostGrotesk(.regular, size: 14))
-                        .foregroundStyle(Color.secondaryText)
-                        .multilineTextAlignment(.center)
 
-                    VStack(spacing: 10) {
-                        Button {
-                            Task {
-                                await subscriptionManager.purchase(
-                                    productID: AppConfig.proYearlyProductID,
-                                    syncService: syncService
-                                )
-                            }
-                        } label: {
-                            Text("Yearly Pro · \(yearlyPrice) (Best Value)")
-                                .font(.hostGrotesk(.semibold, size: 15))
-                                .foregroundStyle(Color.cobaltLabel)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 14)
-                                .background(Color.cobaltBlue)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                        }
-                        .buttonStyle(AppPillButtonStyle())
-                        .disabled(subscriptionManager.isLoading)
-
-                        Button {
-                            Task {
-                                await subscriptionManager.purchase(
-                                    productID: AppConfig.proMonthlyProductID,
-                                    syncService: syncService
-                                )
-                            }
-                        } label: {
-                            Text("Monthly Pro · \(monthlyPrice)")
-                                .font(.hostGrotesk(.medium, size: 15))
-                                .foregroundStyle(Color.primaryText)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 14)
-                                .background(Color.cardSurface)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.hairline, lineWidth: 1))
-                        }
-                        .buttonStyle(AppPillButtonStyle())
-                        .disabled(subscriptionManager.isLoading)
-
-                        Button("Restore Purchases") {
-                            Task {
-                                await subscriptionManager.restorePurchases(syncService: syncService)
-                            }
-                        }
-                        .font(.hostGrotesk(.medium, size: 13))
-                        .foregroundStyle(Color.cobaltBlue)
-                        .padding(.top, 4)
+                    if let msg = subscriptionManager.statusMessage {
+                        Text(msg)
+                            .font(.hostGrotesk(.regular, size: 12))
+                            .foregroundStyle(Color.mutedText)
+                            .multilineTextAlignment(.center)
                     }
                 }
-
-                if let msg = subscriptionManager.statusMessage {
-                    Text(msg)
-                        .font(.hostGrotesk(.regular, size: 12))
-                        .foregroundStyle(Color.mutedText)
-                        .multilineTextAlignment(.center)
-                }
-
-                Spacer()
+                .padding(20)
             }
-            .padding(20)
             .background(Color.pageGround.ignoresSafeArea())
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

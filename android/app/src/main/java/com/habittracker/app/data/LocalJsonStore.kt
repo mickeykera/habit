@@ -38,6 +38,10 @@ object LocalJsonStore {
             } catch (_: Exception) {
             }
         }
+        try {
+            com.habittracker.app.widget.HabitWidgetProvider.updateAllWidgets(context)
+        } catch (_: Exception) {
+        }
     }
 
     suspend fun exportJsonString(context: Context, habitDao: HabitDao): String = withContext(Dispatchers.IO) {
@@ -172,6 +176,7 @@ object LocalJsonStore {
                 description = obj.optString("description", ""),
                 customIcon = obj.optString("customIcon", ""),
                 groupName = obj.optString("groupName", "General").ifBlank { "General" },
+                tags = obj.optString("tags", ""),
                 type = type,
                 goalPeriodType = obj.optString("goalPeriodType", "day").ifBlank { "day" },
                 goalPeriodDays = maxOf(1, obj.optInt("goalPeriodDays", 1)),
@@ -223,6 +228,7 @@ object LocalJsonStore {
                             dateString = normalizedDate,
                             isCompleted = logObj.optBoolean("isCompleted", false),
                             isSlip = logObj.optBoolean("isSlip", false),
+                            isSkipped = logObj.optBoolean("isSkipped", false),
                             progressValue = logObj.optInt("progressValue", 0),
                             memo = logObj.optString("memo", "")
                         )
@@ -283,6 +289,7 @@ object LocalJsonStore {
                 put("description", habit.description)
                 put("customIcon", habit.customIcon)
                 put("groupName", habit.groupName)
+                put("tags", habit.tags)
                 put("type", habit.type)
                 put("goalPeriodType", habit.goalPeriodType)
                 put("goalPeriodDays", habit.goalPeriodDays)
@@ -323,6 +330,7 @@ object LocalJsonStore {
                             put("date", log.dateString)
                             put("isCompleted", log.isCompleted)
                             put("isSlip", log.isSlip)
+                            put("isSkipped", log.isSkipped)
                             put("progressValue", log.progressValue)
                             put("memo", log.memo)
                         })

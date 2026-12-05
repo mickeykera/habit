@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -29,16 +30,17 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwipeRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -83,6 +85,7 @@ import com.habittracker.app.theme.SecondaryText
 import com.habittracker.app.theme.WellBrush
 import com.habittracker.app.ui.components.CompletionCircle
 import com.habittracker.app.ui.components.HabitIconResolver
+import com.habittracker.app.ui.components.HairlineDivider
 import com.habittracker.app.ui.components.InverseBadge
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -90,10 +93,18 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
-enum class TodayFilter(val label: String) {
+enum class StatusFilter(val label: String) {
     ALL("All"),
-    BUILD("Build"),
-    QUIT("Quit")
+    MET("Met"),
+    UNMET("Unmet")
+}
+
+enum class TimeFilter(val key: String, val label: String) {
+    ALL("all", "All"),
+    ANYTIME("anytime", "Anytime"),
+    MORNING("morning", "Morning"),
+    AFTERNOON("afternoon", "Afternoon"),
+    EVENING("evening", "Evening")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -101,6 +112,8 @@ enum class TodayFilter(val label: String) {
 fun TodayScreen(
     habitDao: HabitDao,
     syncService: com.habittracker.app.service.SupabaseSyncService? = null,
+    isSubscribed: Boolean = false,
+    onOpenPaywall: () -> Unit = {},
     onOpenAdd: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -110,7 +123,8 @@ fun TodayScreen(
     }
 
     var selectedDate by remember { mutableStateOf(LocalDate.now()) }
-    var selectedFilter by remember { mutableStateOf(TodayFilter.ALL) }
+    var selectedStatus by remember { mutableStateOf(StatusFilter.ALL) }
+    var selectedTime by remember { mutableStateOf(TimeFilter.ALL) }
     var selectedGroup by remember { mutableStateOf("All") }
     var showFilterMenu by remember { mutableStateOf(false) }
     var editingHabit by remember { mutableStateOf<Habit?>(null) }
@@ -127,6 +141,14 @@ fun TodayScreen(
         allLogs.groupBy { it.habitId }
     }
 
+    fun isHabitMet(habit: Habit, log: HabitLog?): Boolean {
+        return if (habit.habitType == HabitType.QUIT) {
+            log?.isSlip != true
+        } else {
+            log?.isCompleted == true
+        }
+    }
+
     val availableGroups = remember(activeHabits) {
         val groups = activeHabits.map { it.groupName.ifBlank { "General" } }.distinct()
         if (groups.size > 1) listOf("All") + groups else emptyList()
@@ -135,20 +157,29 @@ fun TodayScreen(
         selectedGroup = "All"
     }
 
-    val scheduledHabits = activeHabits.filter { habit ->
-        if (!habit.isScheduledOnDate(selectedDate)) return@filter false
+    val dateScheduledHabits = activeHabits.filter { habit ->
+        habit.isScheduledOnDate(selectedDate)
+    }
+
+    val scheduledHabits = dateScheduledHabits.filter { habit ->
         if (selectedGroup != "All" && habit.groupName.ifBlank { "General" } != selectedGroup) {
             return@filter false
         }
-        when (selectedFilter) {
-            TodayFilter.ALL -> true
-            TodayFilter.BUILD -> habit.habitType == HabitType.BUILD
-            TodayFilter.QUIT -> habit.habitType == HabitType.QUIT
+        if (selectedTime != TimeFilter.ALL && habit.timeRange.lowercase() != selectedTime.key) {
+            return@filter false
+        }
+        val log = dailyLogs.find { it.habitId == habit.id }
+        val met = isHabitMet(habit, log)
+        when (selectedStatus) {
+            StatusFilter.ALL -> true
+            StatusFilter.MET -> met
+            StatusFilter.UNMET -> !met
         }
     }
 
-    val completedCount = scheduledHabits.count { habit ->
-        dailyLogs.any { it.habitId == habit.id && it.isCompleted }
+    val completedCount = dateScheduledHabits.count { habit ->
+        val log = dailyLogs.find { it.habitId == habit.id }
+        isHabitMet(habit, log)
     }
 
     val checkInMethod = prefs.getString("check_in_method", "tap") ?: "tap"
@@ -159,6 +190,7 @@ fun TodayScreen(
             val target = maxOf(1, habit.targetValue)
             val currentProgress = log?.progressValue ?: if (isDone) target else 0
 
+            val wasMet = isHabitMet(habit, log)
             val willComplete: Boolean
             val newProgress: Int
             val willSlip: Boolean
@@ -188,6 +220,7 @@ fun TodayScreen(
                 dateString = selectedDateString,
                 isCompleted = willComplete,
                 isSlip = willSlip,
+                isSkipped = false,
                 progressValue = newProgress,
                 memo = log?.memo ?: ""
             )
@@ -204,13 +237,14 @@ fun TodayScreen(
             syncService?.let { service ->
                 if (service.isConfigured) {
                     service.syncHabitLog(newLog)
-                    val newlyDone = when {
-                        isQuit -> completedCount
-                        !isDone && willComplete -> completedCount + 1
-                        isDone && !willComplete -> maxOf(0, completedCount - 1)
-                        else -> completedCount
+                    val isNowMet = isHabitMet(habit, newLog)
+                    val delta = when {
+                        !wasMet && isNowMet -> 1
+                        wasMet && !isNowMet -> -1
+                        else -> 0
                     }
-                    val sched = maxOf(1, scheduledHabits.size)
+                    val newlyDone = maxOf(0, completedCount + delta)
+                    val sched = maxOf(1, dateScheduledHabits.size)
                     val updatedHabitLogs = logsByHabit[habit.id].orEmpty()
                         .filterNot { it.dateString == selectedDateString } + newLog
                     val maxStreak = activeHabits.maxOfOrNull { h ->
@@ -228,6 +262,42 @@ fun TodayScreen(
         }
     }
 
+    fun toggleSkipHabit(habit: Habit, log: HabitLog?) {
+        if (!isSubscribed) {
+            onOpenPaywall()
+            return
+        }
+        scope.launch {
+            val nextSkip = !(log?.isSkipped == true)
+            val newLog = HabitLog(
+                id = log?.id ?: java.util.UUID.randomUUID().toString(),
+                habitId = habit.id,
+                dateString = selectedDateString,
+                isCompleted = false,
+                isSlip = false,
+                isSkipped = nextSkip,
+                progressValue = 0,
+                memo = log?.memo ?: ""
+            )
+            habitDao.insertOrUpdateLog(newLog)
+            LocalJsonStore.save(context, habitDao)
+            syncService?.let { service ->
+                if (service.isConfigured) service.syncHabitLog(newLog)
+            }
+        }
+    }
+
+    val filterSummary = buildString {
+        if (selectedStatus == StatusFilter.ALL && selectedTime == TimeFilter.ALL) {
+            append("All")
+        } else {
+            val parts = mutableListOf<String>()
+            if (selectedStatus != StatusFilter.ALL) parts.add(selectedStatus.label)
+            if (selectedTime != TimeFilter.ALL) parts.add(selectedTime.label)
+            append(parts.joinToString(" · "))
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -241,26 +311,38 @@ fun TodayScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left: Filter Pill
+            // Left: Horizontal Filter Button & Popover (Status above Time, horizontal rows)
             Box {
                 Row(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(CardSurface)
+                        .background(if (selectedStatus != StatusFilter.ALL || selectedTime != TimeFilter.ALL) CobaltBlue.copy(alpha = 0.12f) else CardSurface)
+                        .border(
+                            1.dp,
+                            if (selectedStatus != StatusFilter.ALL || selectedTime != TimeFilter.ALL) CobaltBlue.copy(alpha = 0.4f) else Hairline,
+                            CircleShape
+                        )
                         .clickable { showFilterMenu = true }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Default.FilterList,
+                        contentDescription = "Filter",
+                        tint = CobaltBlue,
+                        modifier = Modifier.size(14.dp)
+                    )
                     Text(
-                        text = selectedFilter.label,
+                        text = filterSummary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        color = PrimaryText
+                        color = PrimaryText,
+                        maxLines = 1
                     )
-                    Spacer(modifier = Modifier.size(4.dp))
                     Icon(
                         imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Filter",
+                        contentDescription = null,
                         tint = MutedText,
                         modifier = Modifier.size(14.dp)
                     )
@@ -268,16 +350,86 @@ fun TodayScreen(
 
                 DropdownMenu(
                     expanded = showFilterMenu,
-                    onDismissRequest = { showFilterMenu = false }
+                    onDismissRequest = { showFilterMenu = false },
+                    containerColor = PageGround
                 ) {
-                    TodayFilter.entries.forEach { filter ->
-                        DropdownMenuItem(
-                            text = { Text(filter.label) },
-                            onClick = {
-                                selectedFilter = filter
-                                showFilterMenu = false
+                    Column(
+                        modifier = Modifier
+                            .widthIn(min = 260.dp, max = 330.dp)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Status Filters (ABOVE, Horizontal)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Status",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MutedText
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(StatusFilter.MET, StatusFilter.UNMET, StatusFilter.ALL).forEach { status ->
+                                    val isSel = selectedStatus == status
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (isSel) CobaltBlue else CardSurface)
+                                            .border(1.dp, if (isSel) CobaltBlue else Hairline, CircleShape)
+                                            .clickable { selectedStatus = status }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = status.label,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isSel) CobaltLabel else PrimaryText
+                                        )
+                                    }
+                                }
                             }
-                        )
+                        }
+
+                        HairlineDivider()
+
+                        // Time Filters (BELOW, Horizontal)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Time",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MutedText
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                TimeFilter.entries.forEach { tf ->
+                                    val isSel = selectedTime == tf
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (isSel) CobaltBlue else CardSurface)
+                                            .border(1.dp, if (isSel) CobaltBlue else Hairline, CircleShape)
+                                            .clickable { selectedTime = tf }
+                                            .padding(horizontal = 11.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = tf.label,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isSel) CobaltLabel else PrimaryText
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -295,7 +447,7 @@ fun TodayScreen(
                     color = PrimaryText
                 )
                 Text(
-                    text = if (isTodaySelected) "$selectedDateLabel · $completedCount / ${scheduledHabits.size}" else "$completedCount / ${scheduledHabits.size}",
+                    text = if (isTodaySelected) "$selectedDateLabel · $completedCount / ${dateScheduledHabits.size}" else "$completedCount / ${dateScheduledHabits.size}",
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
                     color = CobaltBlue
@@ -399,9 +551,9 @@ fun TodayScreen(
                         )
                     }
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text("No habits scheduled", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = SecondaryText)
+                    Text("No habits matching filter", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = SecondaryText)
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text("Tap + to create or unfilter habits", fontSize = 13.sp, color = MutedText)
+                    Text("Tap + to add or adjust your filters", fontSize = 13.sp, color = MutedText)
                 }
             }
         } else {
@@ -414,6 +566,8 @@ fun TodayScreen(
                     val isQuit = habit.habitType == HabitType.QUIT
                     val isDone = !isQuit && log?.isCompleted == true
                     val isSlip = isQuit && log?.isSlip == true
+                    val isSkipped = !isQuit && log?.isSkipped == true
+                    val isCleanQuit = isQuit && !isSlip
                     val habitLogs = logsByHabit[habit.id].orEmpty()
                     val streak = StreakCalculator.calculateStreak(habit, selectedDate, habitLogs)
                     val target = maxOf(1, habit.targetValue)
@@ -467,7 +621,7 @@ fun TodayScreen(
                                 .background(
                                     when {
                                         isSlip -> NegativeRed.copy(alpha = 0.08f)
-                                        isDone -> CobaltBlue.copy(alpha = 0.08f)
+                                        isDone || isCleanQuit -> CobaltBlue.copy(alpha = 0.07f)
                                         else -> CardSurface
                                     }
                                 )
@@ -509,7 +663,7 @@ fun TodayScreen(
                                             isSlip -> Modifier
                                                 .background(NegativeRed.copy(alpha = 0.12f))
                                                 .border(1.dp, NegativeRed.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                                            isDone -> Modifier
+                                            isDone || isCleanQuit -> Modifier
                                                 .background(CobaltBlue.copy(alpha = 0.12f))
                                                 .border(1.dp, CobaltBlue.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
                                             else -> Modifier
@@ -527,7 +681,7 @@ fun TodayScreen(
                                         contentDescription = null,
                                         tint = when {
                                             isSlip -> NegativeRed
-                                            isDone -> CobaltBlue
+                                            isDone || isCleanQuit -> CobaltBlue
                                             else -> SecondaryText
                                         },
                                         modifier = Modifier.size(18.dp)
@@ -580,6 +734,31 @@ fun TodayScreen(
                                                     color = NegativeRed
                                                 )
                                             }
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(CobaltBlue.copy(alpha = 0.1f))
+                                                    .border(1.dp, CobaltBlue.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Clean · 1/1",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = CobaltBlue
+                                                )
+                                            }
+                                        }
+                                    } else if (isSkipped) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(PageGround)
+                                                .border(1.dp, Hairline, RoundedCornerShape(8.dp))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text("Skipped", fontSize = 10.sp, fontWeight = FontWeight.Medium, color = MutedText)
                                         }
                                     } else {
                                         val progressLabel = if (target > 1) {
@@ -612,6 +791,17 @@ fun TodayScreen(
                                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                         ) {
                                             Text(habit.groupName, fontSize = 10.sp, color = SecondaryText)
+                                        }
+                                    }
+
+                                    habit.getTagList().forEach { tag ->
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(CobaltBlue.copy(alpha = 0.08f))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text("#$tag", fontSize = 10.sp, color = CobaltBlue, fontWeight = FontWeight.Medium)
                                         }
                                     }
 
@@ -662,6 +852,26 @@ fun TodayScreen(
                                         }
                                     }
 
+                                    if (!isQuit && !isDone) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(PageGround)
+                                                .border(1.dp, Hairline, RoundedCornerShape(8.dp))
+                                                .clickable { toggleSkipHabit(habit, log) }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Icon(Icons.Default.SkipNext, contentDescription = null, tint = MutedText, modifier = Modifier.size(11.dp))
+                                            Text(
+                                                text = if (isSkipped) "Unskip" else if (isSubscribed) "Skip" else "Skip · Pro",
+                                                fontSize = 10.sp,
+                                                color = MutedText
+                                            )
+                                        }
+                                    }
+
                                     if (!log?.memo.isNullOrBlank()) {
                                         Row(
                                             modifier = Modifier
@@ -687,7 +897,7 @@ fun TodayScreen(
                                     fontFamily = FontFamily.Monospace,
                                     color = when {
                                         isSlip -> NegativeRed
-                                        isDone -> CobaltBlue
+                                        isDone || isCleanQuit -> CobaltBlue
                                         else -> MutedText
                                     }
                                 )
@@ -714,6 +924,8 @@ fun TodayScreen(
         AddHabitDialog(
             existingHabit = habitToEdit,
             existingGroups = activeHabits.map { it.groupName }.distinct(),
+            isSubscribed = isSubscribed,
+            onOpenPaywall = onOpenPaywall,
             onDismiss = { editingHabit = null },
             onSave = { updated ->
                 scope.launch {
