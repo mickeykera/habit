@@ -351,7 +351,7 @@ fun TodayScreen(
                 DropdownMenu(
                     expanded = showFilterMenu,
                     onDismissRequest = { showFilterMenu = false },
-                    containerColor = PageGround
+                    modifier = Modifier.background(PageGround)
                 ) {
                     Column(
                         modifier = Modifier
