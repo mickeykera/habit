@@ -62,6 +62,7 @@ import com.habittracker.app.theme.MutedText
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
 import com.habittracker.app.theme.SecondaryText
+import com.habittracker.app.ui.components.FriendsCommunityIllustration
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -277,22 +278,9 @@ fun FriendsScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(CobaltBlue.copy(alpha = 0.08f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.People,
-                            contentDescription = null,
-                            tint = CobaltBlue,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
+                    FriendsCommunityIllustration()
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     Text(
                         text = "It's always nice to have someone by your side. Tap + to invite a friend.",

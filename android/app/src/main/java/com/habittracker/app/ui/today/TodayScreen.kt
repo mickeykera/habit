@@ -1,6 +1,14 @@
 package com.habittracker.app.ui.today
 
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -83,10 +91,15 @@ import com.habittracker.app.theme.PrimaryText
 import com.habittracker.app.theme.ReverseBevel
 import com.habittracker.app.theme.SecondaryText
 import com.habittracker.app.theme.WellBrush
+import com.habittracker.app.ui.components.AllDoneCelebrationIllustration
+import com.habittracker.app.ui.components.AppMotion
 import com.habittracker.app.ui.components.CompletionCircle
+import com.habittracker.app.ui.components.EmptyHabitsIllustration
 import com.habittracker.app.ui.components.HabitIconResolver
 import com.habittracker.app.ui.components.HairlineDivider
 import com.habittracker.app.ui.components.InverseBadge
+import com.habittracker.app.ui.components.pressScaleClickable
+import com.habittracker.app.ui.components.rememberReducedMotion
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -527,6 +540,41 @@ fun TodayScreen(
 
         Spacer(modifier = Modifier.height(6.dp))
 
+        val isAllClear = dateScheduledHabits.isNotEmpty() && completedCount == dateScheduledHabits.size
+        val reducedMotion = rememberReducedMotion()
+        AnimatedVisibility(
+            visible = isAllClear && scheduledHabits.isNotEmpty(),
+            enter = if (reducedMotion) fadeIn(tween(150)) else (fadeIn(tween(220, easing = AppMotion.UiEaseOut)) + scaleIn(initialScale = 0.95f, animationSpec = tween(220, easing = AppMotion.UiEaseOut))),
+            exit = if (reducedMotion) fadeOut(tween(150)) else (fadeOut(tween(160)) + scaleOut(targetScale = 0.96f, animationSpec = tween(160)))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(CobaltBlue.copy(alpha = 0.08f))
+                    .border(1.dp, CobaltBlue.copy(alpha = 0.20f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AllDoneCelebrationIllustration(size = 44.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "All clear for today!",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CobaltBlue
+                    )
+                    Text(
+                        text = "$completedCount of ${dateScheduledHabits.size} habits completed cleanly.",
+                        fontSize = 12.sp,
+                        color = SecondaryText
+                    )
+                }
+            }
+        }
+
         // Habit List
         if (scheduledHabits.isEmpty()) {
             Box(
@@ -536,20 +584,7 @@ fun TodayScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        modifier = Modifier
-                            .size(60.dp)
-                            .clip(CircleShape)
-                            .background(CobaltBlue.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Star,
-                            contentDescription = null,
-                            tint = CobaltBlue,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
+                    EmptyHabitsIllustration(size = 116.dp)
                     Spacer(modifier = Modifier.height(10.dp))
                     Text("No habits matching filter", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = SecondaryText)
                     Spacer(modifier = Modifier.height(4.dp))
@@ -613,18 +648,23 @@ fun TodayScreen(
                             }
                         }
 
+                        val rowBg by animateColorAsState(
+                            targetValue = when {
+                                isSlip -> NegativeRed.copy(alpha = 0.08f)
+                                isDone || isCleanQuit -> CobaltBlue.copy(alpha = 0.07f)
+                                else -> CardSurface
+                            },
+                            animationSpec = tween(durationMillis = AppMotion.STANDARD_MS, easing = AppMotion.UiEaseOut),
+                            label = "rowBg"
+                        )
+
                         Row(
                             modifier = Modifier
                                 .offset { IntOffset(dragOffsetX.roundToInt(), 0) }
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    when {
-                                        isSlip -> NegativeRed.copy(alpha = 0.08f)
-                                        isDone || isCleanQuit -> CobaltBlue.copy(alpha = 0.07f)
-                                        else -> CardSurface
-                                    }
-                                )
+                                .background(rowBg)
+                                .animateContentSize(animationSpec = tween(durationMillis = AppMotion.STANDARD_MS, easing = AppMotion.UiEaseOut))
                                 .then(
                                     if (checkInMethod == "swipe") {
                                         Modifier
@@ -642,9 +682,9 @@ fun TodayScreen(
                                                     onDragCancel = { dragOffsetX = 0f }
                                                 )
                                             }
-                                            .clickable { editingHabit = habit }
+                                            .pressScaleClickable(pressedScale = 0.985f) { editingHabit = habit }
                                     } else {
-                                        Modifier.clickable {
+                                        Modifier.pressScaleClickable(pressedScale = 0.985f) {
                                             toggleHabitCompletion(habit, log, isDone, isSlip)
                                         }
                                     }

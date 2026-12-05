@@ -84,6 +84,7 @@ import com.habittracker.app.theme.applyWallpaperTheme
 import com.habittracker.app.ui.auth.AuthScreen
 import com.habittracker.app.ui.calendar.CalendarScreen
 import com.habittracker.app.ui.components.CheckInMethodDialog
+import com.habittracker.app.ui.components.pressScaleClickable
 import com.habittracker.app.ui.friends.FriendsScreen
 import com.habittracker.app.ui.report.ReportScreen
 import com.habittracker.app.ui.settings.SettingsScreen
@@ -250,7 +251,7 @@ fun MainScreen(
                                         .size(44.dp)
                                         .clip(CircleShape)
                                         .background(CobaltBlue)
-                                        .clickable { showAddHabitDialog = true },
+                                        .pressScaleClickable(pressedScale = 0.95f) { showAddHabitDialog = true },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(

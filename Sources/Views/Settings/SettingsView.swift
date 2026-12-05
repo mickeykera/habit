@@ -297,6 +297,7 @@ struct SettingsView: View {
                     Text("Stress Meter")
                         .font(.hostGrotesk(.semibold, size: 15))
                         .foregroundStyle(Color.primaryText)
+                    StressPulseGraphic()
                 }
 
                 Spacer()
@@ -468,6 +469,9 @@ struct SettingsView: View {
     private var dailyQuotesSheet: some View {
         NavigationStack {
             VStack(spacing: 16) {
+                DailyQuoteIllustration(size: 64)
+                    .padding(.top, 6)
+
                 if isLoadingQuote {
                     ProgressView("Searching online for today's quote...")
                         .font(.hostGrotesk(.regular, size: 13))
