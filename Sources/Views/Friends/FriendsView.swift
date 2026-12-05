@@ -90,17 +90,9 @@ struct FriendsView: View {
 
     // MARK: - Empty State View
     private var emptyStateView: some View {
-        VStack(spacing: 16) {
-            ZStack {
-                Circle()
-                    .fill(Color.cobaltBlue.opacity(0.12))
-                    .frame(width: 64, height: 64)
-
-                Image(systemName: "person.2.fill")
-                    .font(.system(size: 26))
-                    .foregroundStyle(Color.cobaltBlue)
-            }
-            .padding(.top, 16)
+        VStack(spacing: 14) {
+            FriendsCommunityIllustration()
+                .padding(.top, 10)
 
             Text("It's always nice to have someone by your side. Tap + to invite a friend.")
                 .font(.hostGrotesk(.medium, size: 15))

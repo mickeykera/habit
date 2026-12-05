@@ -254,19 +254,37 @@ struct TodayView: View {
                 .padding(.bottom, 4)
             }
 
+            // All-Done Celebration Banner
+            if !dateScheduledHabits.isEmpty && completedCount == dateScheduledHabits.count && !scheduledHabits.isEmpty {
+                HStack(spacing: 12) {
+                    AllDoneCelebrationIllustration(size: 44)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("All clear for today!")
+                            .font(.hostGrotesk(.semibold, size: 14))
+                            .foregroundStyle(Color.cobaltBlue)
+
+                        Text("\(completedCount) of \(dateScheduledHabits.count) habits completed cleanly.")
+                            .font(.hostGrotesk(.regular, size: 12))
+                            .foregroundStyle(Color.secondaryText)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Color.cobaltBlue.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.cobaltBlue.opacity(0.20), lineWidth: 1))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
+                .transition(.scale(scale: 0.95).combined(with: .opacity))
+            }
+
             // Habit List or Empty State
             if scheduledHabits.isEmpty {
                 Spacer()
                 VStack(spacing: 12) {
-                    ZStack {
-                        Circle()
-                            .fill(Color.cobaltBlue.opacity(0.12))
-                            .frame(width: 64, height: 64)
-
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 28))
-                            .foregroundStyle(Color.cobaltBlue)
-                    }
+                    EmptyHabitsIllustration(size: 116)
 
                     Text("No habits scheduled")
                         .font(.hostGrotesk(.medium, size: 18))
@@ -301,11 +319,13 @@ struct TodayView: View {
                                     editingHabit = habit
                                 }
                             )
+                            .transition(.scale(scale: 0.96).combined(with: .opacity))
                         }
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
                     .padding(.bottom, 96) // Breathing room above floating navigation bar
+                    .animation(.snappySpring, value: scheduledHabits.map(\.id))
                 }
             }
         }

@@ -86,7 +86,13 @@ fun CheckInMethodDialog(
                     lineHeight = 18.sp
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CheckInOnboardingIllustration(method = selectedMethod)
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 CheckInOptionCard(
                     title = "Tap to Check In",

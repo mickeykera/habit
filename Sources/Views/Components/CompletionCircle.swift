@@ -19,6 +19,7 @@ struct CompletionCircle: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(Color.cobaltLabel)
+                    .transition(.scale(scale: 0.92).combined(with: .opacity))
             } else if isCompleted {
                 Circle()
                     .fill(Color.cobaltBlue)
@@ -27,6 +28,7 @@ struct CompletionCircle: View {
                 Image(systemName: "checkmark")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(Color.cobaltLabel)
+                    .transition(.scale(scale: 0.92).combined(with: .opacity))
             } else {
                 Circle()
                     .strokeBorder(Color.hairline, lineWidth: 1.5)

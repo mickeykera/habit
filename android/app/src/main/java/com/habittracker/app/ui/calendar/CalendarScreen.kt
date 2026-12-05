@@ -64,6 +64,7 @@ import com.habittracker.app.theme.MutedText
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
 import com.habittracker.app.theme.SecondaryText
+import com.habittracker.app.ui.components.CalendarCalmIllustration
 import com.habittracker.app.ui.components.HabitIconResolver
 import java.time.LocalDate
 import java.time.YearMonth
@@ -540,11 +541,18 @@ fun CalendarScreen(
             }
             Spacer(modifier = Modifier.height(8.dp))
             if (completedHabitsForSelectedDay.isEmpty() && slippedHabitsForSelectedDay.isEmpty()) {
-                Text(
-                    text = "No habits data for this date",
-                    fontSize = 13.sp,
-                    color = MutedText
-                )
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    CalendarCalmIllustration(size = 52.dp)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "No habits data for this date",
+                        fontSize = 13.sp,
+                        color = MutedText
+                    )
+                }
             } else {
                 completedHabitsForSelectedDay.forEach { habit ->
                     Row(
