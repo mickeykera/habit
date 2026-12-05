@@ -331,101 +331,120 @@ struct SettingsView: View {
             }
 
             if subscriptionManager.isSubscribed {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("Calendar Summary (30 Days)")
-                            .font(.hostGrotesk(.semibold, size: 12))
-                            .foregroundStyle(Color.primaryText)
-                        Spacer()
-                        Text("PRO ACTIVE")
-                            .font(.hostGrotesk(.bold, size: 10))
-                            .foregroundStyle(Color.cobaltBlue)
-                    }
-
-                    let cal = Calendar.current
-                    let today = cal.startOfDay(for: .now)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
-                            ForEach((0..<30).reversed(), id: \.self) { offset in
-                                let d = cal.date(byAdding: .day, value: -offset, to: today) ?? today
-                                let score = healthDataManager.stressCalendarByDate[d]
-                                let bg: Color = {
-                                    guard let score else { return Color.cardSurface }
-                                    if score >= 70 { return Color.negativeRed.opacity(0.78) }
-                                    if score >= 45 { return Color.orange.opacity(0.78) }
-                                    return Color.green.opacity(0.78)
-                                }()
-
-                                RoundedRectangle(cornerRadius: 4)
-                                    .fill(bg)
-                                    .frame(width: 20, height: 20)
-                                    .overlay(
-                                        Text(score.map(String.init) ?? "\(cal.component(.day, from: d))")
-                                            .font(.hostGrotesk(.bold, size: 8))
-                                            .foregroundStyle(score != nil ? Color.white : Color.mutedText)
-                                    )
-                            }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("HRV Chart (ms)")
-                            .font(.hostGrotesk(.semibold, size: 12))
-                            .foregroundStyle(Color.primaryText)
-
-                        if healthDataManager.hrvTrendPoints.isEmpty {
-                            Text("No HRV samples recorded in Apple Health yet.")
-                                .font(.hostGrotesk(.regular, size: 11))
-                                .foregroundStyle(Color.mutedText)
-                        } else {
-                            let recent = Array(healthDataManager.hrvTrendPoints.suffix(14))
-                            let maxMs = max(1.0, recent.map(\.ms).max() ?? 1.0)
-                            HStack(alignment: .bottom, spacing: 4) {
-                                ForEach(Array(recent.enumerated()), id: \.offset) { _, item in
-                                    RoundedRectangle(cornerRadius: 3)
-                                        .fill(Color.cobaltBlue)
-                                        .frame(height: max(6, CGFloat(item.ms / maxMs) * 44))
-                                        .frame(maxWidth: .infinity)
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(12)
-                .background(Color.pageGround)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                stressProSection
             } else {
-                Button {
-                    showPaywallSheet = true
-                } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Image(systemName: "lock.fill")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color.cobaltBlue)
-                            Text("Calendar Summary & HRV Chart")
-                                .font(.hostGrotesk(.semibold, size: 12))
-                                .foregroundStyle(Color.primaryText)
-                            Spacer()
-                            Text("UNLOCK PRO")
-                                .font(.hostGrotesk(.bold, size: 10))
-                                .foregroundStyle(Color.cobaltBlue)
-                        }
-                        Text("Upgrade to Pro to unlock your 30-day Stress Calendar Summary and HRV Chart.")
-                            .font(.hostGrotesk(.regular, size: 11))
-                            .foregroundStyle(Color.mutedText)
-                    }
-                    .padding(12)
-                    .background(Color.pageGround)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.hairline, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
+                stressLockedSection
             }
         }
         .padding(14)
         .background(Color.cardSurface)
         .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var stressProSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Calendar Summary (30 Days)")
+                    .font(.hostGrotesk(.semibold, size: 12))
+                    .foregroundStyle(Color.primaryText)
+                Spacer()
+                Text("PRO ACTIVE")
+                    .font(.hostGrotesk(.bold, size: 10))
+                    .foregroundStyle(Color.cobaltBlue)
+            }
+
+            stressCalendarStrip
+            stressHrvChart
+        }
+        .padding(12)
+        .background(Color.pageGround)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var stressCalendarStrip: some View {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: .now)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach((0..<30).reversed(), id: \.self) { offset in
+                    let d = cal.date(byAdding: .day, value: -offset, to: today) ?? today
+                    let score = healthDataManager.stressCalendarByDate[d]
+                    stressCalendarDayCell(date: d, score: score, cal: cal)
+                }
+            }
+        }
+    }
+
+    private func stressCalendarDayCell(date: Date, score: Int?, cal: Calendar) -> some View {
+        let bg: Color = {
+            guard let score else { return Color.cardSurface }
+            if score >= 70 { return Color.negativeRed.opacity(0.78) }
+            if score >= 45 { return Color.orange.opacity(0.78) }
+            return Color.green.opacity(0.78)
+        }()
+        let label = score.map(String.init) ?? "\(cal.component(.day, from: date))"
+        return RoundedRectangle(cornerRadius: 4)
+            .fill(bg)
+            .frame(width: 20, height: 20)
+            .overlay(
+                Text(label)
+                    .font(.hostGrotesk(.bold, size: 8))
+                    .foregroundStyle(score != nil ? Color.white : Color.mutedText)
+            )
+    }
+
+    private var stressHrvChart: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("HRV Chart (ms)")
+                .font(.hostGrotesk(.semibold, size: 12))
+                .foregroundStyle(Color.primaryText)
+
+            if healthDataManager.hrvTrendPoints.isEmpty {
+                Text("No HRV samples recorded in Apple Health yet.")
+                    .font(.hostGrotesk(.regular, size: 11))
+                    .foregroundStyle(Color.mutedText)
+            } else {
+                let recent = Array(healthDataManager.hrvTrendPoints.suffix(14))
+                let maxMs = max(1.0, recent.map(\.ms).max() ?? 1.0)
+                HStack(alignment: .bottom, spacing: 4) {
+                    ForEach(Array(recent.enumerated()), id: \.offset) { _, item in
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(Color.cobaltBlue)
+                            .frame(height: max(6, CGFloat(item.ms / maxMs) * 44))
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+    }
+
+    private var stressLockedSection: some View {
+        Button {
+            showPaywallSheet = true
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.cobaltBlue)
+                    Text("Calendar Summary & HRV Chart")
+                        .font(.hostGrotesk(.semibold, size: 12))
+                        .foregroundStyle(Color.primaryText)
+                    Spacer()
+                    Text("UNLOCK PRO")
+                        .font(.hostGrotesk(.bold, size: 10))
+                        .foregroundStyle(Color.cobaltBlue)
+                }
+                Text("Upgrade to Pro to unlock your 30-day Stress Calendar Summary and HRV Chart.")
+                    .font(.hostGrotesk(.regular, size: 11))
+                    .foregroundStyle(Color.mutedText)
+            }
+            .padding(12)
+            .background(Color.pageGround)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.hairline, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     private func stressMetricTile(label: String, value: String) -> some View {
