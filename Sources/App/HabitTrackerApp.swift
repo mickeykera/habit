@@ -8,6 +8,7 @@ struct HabitTrackerApp: App {
     @State private var syncService = SupabaseSyncService()
     @State private var adManager = AdManager()
     @State private var subscriptionManager = SubscriptionManager()
+    @State private var healthDataManager = HealthDataManager()
 
     var body: some Scene {
         WindowGroup {
@@ -17,6 +18,7 @@ struct HabitTrackerApp: App {
                 .environment(syncService)
                 .environment(adManager)
                 .environment(subscriptionManager)
+                .environment(healthDataManager)
         }
         .modelContainer(for: [Habit.self, HabitLog.self])
     }

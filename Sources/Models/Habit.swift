@@ -83,6 +83,7 @@ final class Habit {
     var habitDescription: String = ""
     var customIcon: String = ""
     var groupName: String = "General"
+    var tagsStorage: String = ""
 
     /// Stored as rawValue string for SwiftData compatibility.
     var typeRawValue: String
@@ -183,6 +184,20 @@ final class Habit {
         return "star.fill"
     }
 
+    var tags: [String] {
+        get {
+            tagsStorage
+                .split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        }
+        set {
+            var seen = Set<String>()
+            let cleaned = newValue.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty && seen.insert($0).inserted }
+            tagsStorage = cleaned.joined(separator: ",")
+        }
+    }
+
     var monthDays: [Int] {
         get {
             monthDaysStorage
@@ -243,6 +258,7 @@ final class Habit {
         habitDescription: String = "",
         customIcon: String = "",
         groupName: String = "General",
+        tags: [String] = [],
         type: HabitType = .build,
         goalPeriodType: String = "day",
         goalPeriodDays: Int = 1,
@@ -271,6 +287,7 @@ final class Habit {
         self.habitDescription = habitDescription
         self.customIcon = customIcon
         self.groupName = groupName
+        self.tagsStorage = tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: ",")
         self.typeRawValue = type.rawValue
         self.goalPeriodType = goalPeriodType
         self.goalPeriodDays = max(1, goalPeriodDays)

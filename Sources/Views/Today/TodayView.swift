@@ -3,23 +3,38 @@ import SwiftData
 
 enum TodayFilter: String, CaseIterable, Identifiable {
     case all = "All"
-    case build = "Build"
-    case quit = "Quit"
+    case met = "Met"
+    case unmet = "Unmet"
 
     var id: String { rawValue }
+}
+
+enum TodayTimeFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case anytime = "Anytime"
+    case morning = "Morning"
+    case afternoon = "Afternoon"
+    case evening = "Evening"
+
+    var id: String { rawValue }
+    var key: String { rawValue.lowercased() }
 }
 
 struct TodayView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(SupabaseSyncService.self) private var syncService
+    @Environment(SubscriptionManager.self) private var subscriptionManager
     @Query(filter: #Predicate<Habit> { !$0.isArchived },
            sort: \Habit.sortOrder)
     private var habits: [Habit]
 
     @State private var selectedDate: Date = Calendar.current.startOfDay(for: .now)
     @State private var selectedFilter: TodayFilter = .all
+    @State private var selectedTimeFilter: TodayTimeFilter = .all
     @State private var selectedGroup: String = "All"
+    @State private var showFilterPopover = false
     @State private var showAddSheet = false
+    @State private var showPaywallSheet = false
     @State private var editingHabit: Habit?
     @State private var memoPromptLog: HabitLog?
     @State private var memoPromptHabitTitle: String = ""
@@ -32,27 +47,40 @@ struct TodayView: View {
         return groups.count > 1 ? ["All"] + groups : []
     }
 
+    private func isHabitMet(_ habit: Habit, log: HabitLog?) -> Bool {
+        if habit.type == .quit {
+            return log?.isSlip != true
+        }
+        return log?.isCompleted ?? false
+    }
+
+    private var dateScheduledHabits: [Habit] {
+        habits.filter { $0.isScheduled(on: selectedDate) }
+    }
+
     private var scheduledHabits: [Habit] {
-        return habits.filter { habit in
-            guard habit.isScheduled(on: selectedDate) else { return false }
+        return dateScheduledHabits.filter { habit in
             if selectedGroup != "All" && (habit.groupName.isEmpty ? "General" : habit.groupName) != selectedGroup {
                 return false
             }
-
+            if selectedTimeFilter != .all && habit.timeRange.lowercased() != selectedTimeFilter.key {
+                return false
+            }
+            let met = isHabitMet(habit, log: logFor(habit: habit))
             switch selectedFilter {
             case .all:
                 return true
-            case .build:
-                return habit.type == .build
-            case .quit:
-                return habit.type == .quit
+            case .met:
+                return met
+            case .unmet:
+                return !met
             }
         }
     }
 
     private var completedCount: Int {
-        scheduledHabits.filter { habit in
-            logFor(habit: habit)?.isCompleted ?? false
+        dateScheduledHabits.filter { habit in
+            isHabitMet(habit, log: logFor(habit: habit))
         }.count
     }
 
@@ -66,27 +94,23 @@ struct TodayView: View {
         VStack(spacing: 0) {
             // Top Bar
             HStack(alignment: .center) {
-                // Left: Filter Pill
-                Menu {
-                    ForEach(TodayFilter.allCases) { filter in
-                        Button {
-                            withAnimation(.snappySpring) {
-                                selectedFilter = filter
-                            }
-                        } label: {
-                            HStack {
-                                Text(filter.rawValue)
-                                if selectedFilter == filter {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
+                // Left: Horizontal Status + Time Filter Button
+                Button {
+                    showFilterPopover.toggle()
                 } label: {
+                    let isFiltered = selectedFilter != .all || selectedTimeFilter != .all
+                    let label = isFiltered
+                        ? [selectedFilter == .all ? nil : selectedFilter.rawValue, selectedTimeFilter == .all ? nil : selectedTimeFilter.rawValue].compactMap { $0 }.joined(separator: " · ")
+                        : "All"
                     HStack(spacing: 4) {
-                        Text(selectedFilter.rawValue)
+                        Image(systemName: "line.3.horizontal.decrease")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.cobaltBlue)
+
+                        Text(label)
                             .font(.hostGrotesk(.medium, size: 13))
                             .foregroundStyle(Color.primaryText)
+                            .lineLimit(1)
 
                         Image(systemName: "chevron.down")
                             .font(.system(size: 10, weight: .semibold))
@@ -94,10 +118,68 @@ struct TodayView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background(Color.cardSurface)
+                    .background(isFiltered ? Color.cobaltBlue.opacity(0.12) : Color.cardSurface)
                     .clipShape(Capsule())
                 }
                 .buttonStyle(AppPillButtonStyle())
+                .popover(isPresented: $showFilterPopover, arrowEdge: .top) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Status")
+                                .font(.hostGrotesk(.semibold, size: 11))
+                                .foregroundStyle(Color.mutedText)
+
+                            HStack(spacing: 6) {
+                                ForEach([TodayFilter.met, TodayFilter.unmet, TodayFilter.all]) { status in
+                                    let isSel = selectedFilter == status
+                                    Button {
+                                        withAnimation(.snappySpring) { selectedFilter = status }
+                                    } label: {
+                                        Text(status.rawValue)
+                                            .font(.hostGrotesk(isSel ? .semibold : .medium, size: 12))
+                                            .foregroundStyle(isSel ? Color.cobaltLabel : Color.primaryText)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(isSel ? Color.cobaltBlue : Color.cardSurface)
+                                            .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+
+                        Divider()
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Time")
+                                .font(.hostGrotesk(.semibold, size: 11))
+                                .foregroundStyle(Color.mutedText)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(TodayTimeFilter.allCases) { tf in
+                                        let isSel = selectedTimeFilter == tf
+                                        Button {
+                                            withAnimation(.snappySpring) { selectedTimeFilter = tf }
+                                        } label: {
+                                            Text(tf.rawValue)
+                                                .font(.hostGrotesk(isSel ? .semibold : .medium, size: 12))
+                                                .foregroundStyle(isSel ? Color.cobaltLabel : Color.primaryText)
+                                                .padding(.horizontal, 11)
+                                                .padding(.vertical, 6)
+                                                .background(isSel ? Color.cobaltBlue : Color.cardSurface)
+                                                .clipShape(Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(14)
+                    .frame(minWidth: 270)
+                    .presentationCompactAdaptation(.popover)
+                }
 
                 Spacer()
 
@@ -108,7 +190,7 @@ struct TodayView: View {
                         .font(.hostGrotesk(.medium, size: isTodaySelected ? 22 : 18))
                         .foregroundStyle(Color.primaryText)
 
-                    Text(isTodaySelected ? "\(selectedDateLabel) · \(completedCount) / \(scheduledHabits.count)" : "\(completedCount) / \(scheduledHabits.count)")
+                    Text(isTodaySelected ? "\(selectedDateLabel) · \(completedCount) / \(dateScheduledHabits.count)" : "\(completedCount) / \(dateScheduledHabits.count)")
                         .font(.hostGrotesk(.medium, size: 12))
                         .monospacedDigit()
                         .foregroundStyle(Color.cobaltBlue)
@@ -205,11 +287,15 @@ struct TodayView: View {
                                 date: selectedDate,
                                 log: logFor(habit: habit),
                                 checkInMethod: checkInMethod,
+                                isSubscribed: subscriptionManager.isSubscribed,
                                 onToggle: {
                                     toggleCompletion(for: habit)
                                 },
                                 onSlip: habit.type == .quit ? {
                                     markSlip(for: habit)
+                                } : nil,
+                                onSkip: habit.type == .build ? {
+                                    toggleSkip(for: habit)
                                 } : nil,
                                 onEdit: {
                                     editingHabit = habit
@@ -232,6 +318,9 @@ struct TodayView: View {
         }
         .sheet(item: $editingHabit) { habit in
             AddHabitSheet(habit: habit)
+        }
+        .sheet(isPresented: $showPaywallSheet) {
+            SubscriptionPaywallSheet()
         }
         .alert("Memo · \(memoPromptHabitTitle)", isPresented: $showMemoAlert) {
             TextField("Note after completion (optional)", text: $memoDraft)
@@ -301,6 +390,31 @@ struct TodayView: View {
         }
         if let updatedLog {
             syncLogToCloud(updatedLog, habitId: habit.id)
+        }
+        autoSyncDailyStats()
+    }
+
+    private func toggleSkip(for habit: Habit) {
+        guard subscriptionManager.isSubscribed else {
+            showPaywallSheet = true
+            return
+        }
+        let existing = logFor(habit: habit)
+        withAnimation(.snappySpring) {
+            if let existing {
+                existing.isSkipped.toggle()
+                existing.isCompleted = false
+                existing.isSlip = false
+                existing.progressValue = 0
+            } else {
+                let newLog = HabitLog(date: selectedDate, isCompleted: false, isSlip: false, isSkipped: true, habit: habit)
+                modelContext.insert(newLog)
+            }
+        }
+        try? modelContext.save()
+        LocalJSONStore.save(modelContext: modelContext)
+        if let updated = logFor(habit: habit) {
+            syncLogToCloud(updated, habitId: habit.id)
         }
         autoSyncDailyStats()
     }

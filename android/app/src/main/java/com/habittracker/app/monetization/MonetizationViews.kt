@@ -15,10 +15,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -420,6 +424,7 @@ private fun TimedHabitAdOverlay(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SubscriptionPaywallDialog(
     subscriptionManager: SubscriptionManager,
@@ -438,6 +443,24 @@ fun SubscriptionPaywallDialog(
         ?.subscriptionOfferDetails?.firstOrNull()?.pricingPhases?.pricingPhaseList?.firstOrNull()?.formattedPrice
         ?: "$19.99 / year"
 
+    val proPerks = remember {
+        listOf(
+            "Yearly Chart",
+            "Habit Reports",
+            "HRV Chart",
+            "Mood Chart",
+            "Stress Calendar Summary",
+            "Habit Tags",
+            "Cloud Sync",
+            "SafeLock",
+            "More Habit Charts",
+            "Wallpapers",
+            "Skip Habits",
+            "All Future Features",
+            "Zero Ads & Unlimited Habits"
+        )
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = PageGround,
@@ -450,13 +473,42 @@ fun SubscriptionPaywallDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 if (isSubscribed) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF10B981))
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text("You have an active Pro subscription. All ads are disabled!", fontSize = 14.sp, color = PrimaryText)
+                        Text("You have an active Pro subscription. All features & ad-free mode are unlocked!", fontSize = 14.sp, color = PrimaryText)
                     }
+                } else {
+                    Text(
+                        "Unlock every analytics suite, health chart, customization & cloud backup with zero ads:",
+                        fontSize = 13.sp,
+                        color = SecondaryText
+                    )
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    proPerks.forEach { perk ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(CardSurface)
+                                .border(1.dp, Hairline, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text("✓ $perk", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = PrimaryText)
+                        }
+                    }
+                }
+
+                if (isSubscribed) {
                     TextButton(
                         onClick = { subscriptionManager.restorePurchases() },
                         modifier = Modifier.fillMaxWidth()
@@ -464,8 +516,6 @@ fun SubscriptionPaywallDialog(
                         Text("Refresh Account Status", color = CobaltBlue, fontSize = 13.sp)
                     }
                 } else {
-                    Text("Remove top & bottom banners and add unlimited habits with zero popup ads.", fontSize = 13.sp, color = SecondaryText)
-
                     Button(
                         onClick = {
                             if (activity != null) {

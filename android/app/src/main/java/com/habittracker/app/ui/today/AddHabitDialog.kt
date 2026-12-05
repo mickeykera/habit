@@ -116,6 +116,8 @@ private data class EditableReminderSlot(
 fun AddHabitDialog(
     existingHabit: Habit? = null,
     existingGroups: List<String> = emptyList(),
+    isSubscribed: Boolean = false,
+    onOpenPaywall: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (Habit) -> Unit
 ) {
@@ -141,6 +143,11 @@ fun AddHabitDialog(
     }
     var showNewGroupDialog by remember { mutableStateOf(false) }
     var newGroupInput by remember { mutableStateOf("") }
+
+    var selectedTags by remember(existingHabit) {
+        mutableStateOf(existingHabit?.getTagList()?.toSet() ?: emptySet())
+    }
+    var customTagInput by remember { mutableStateOf("") }
 
     var habitType by remember(existingHabit) { mutableStateOf(existingHabit?.habitType ?: HabitType.BUILD) }
 
@@ -570,7 +577,7 @@ fun AddHabitDialog(
                             }
                         }
 
-                        // Module 2: Group System
+                        // Module 2: Group System & Habit Tags (Pro)
                         FormSectionCard(title = "Group") {
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
@@ -601,6 +608,69 @@ fun AddHabitDialog(
                                     Icon(Icons.Default.Folder, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(13.dp))
                                     Text("+ Group", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = CobaltBlue)
                                 }
+                            }
+                        }
+
+                        FormSectionCard(title = if (isSubscribed) "Habit Tags" else "Habit Tags · PRO") {
+                            val presetTags = listOf("Essential", "Focus", "Energy", "Wellness", "Career")
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                (presetTags + selectedTags).distinct().forEach { tag ->
+                                    val isSel = selectedTags.contains(tag)
+                                    SelectPill(
+                                        label = "#$tag",
+                                        selected = isSel,
+                                        onClick = {
+                                            if (!isSubscribed) {
+                                                onOpenPaywall()
+                                            } else {
+                                                selectedTags = if (isSel) selectedTags - tag else selectedTags + tag
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                            if (isSubscribed) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = customTagInput,
+                                        onValueChange = { customTagInput = it },
+                                        label = { Text("Add custom tag") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    Button(
+                                        onClick = {
+                                            val t = customTagInput.trim().removePrefix("#")
+                                            if (t.isNotEmpty()) {
+                                                selectedTags = selectedTags + t
+                                                customTagInput = ""
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
+                                        shape = CircleShape,
+                                        enabled = customTagInput.isNotBlank()
+                                    ) {
+                                        Text("Add", color = CobaltLabel, fontSize = 12.sp)
+                                    }
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Upgrade to Pro to tag and organize habits.",
+                                    fontSize = 11.sp,
+                                    color = MutedText,
+                                    modifier = Modifier.clickable { onOpenPaywall() }
+                                )
                             }
                         }
 
@@ -1316,6 +1386,7 @@ fun AddHabitDialog(
                                     description = description.trim(),
                                     customIcon = customIcon,
                                     groupName = groupName.trim().ifBlank { "General" },
+                                    tags = selectedTags.toList().sorted().joinToString(","),
                                     type = habitType.value,
                                     goalPeriodType = goalPeriodType,
                                     goalPeriodDays = resolvedGoalDays,

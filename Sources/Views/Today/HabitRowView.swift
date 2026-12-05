@@ -5,8 +5,10 @@ struct HabitRowView: View {
     let date: Date
     let log: HabitLog?
     var checkInMethod: String = "tap"
+    var isSubscribed: Bool = false
     let onToggle: () -> Void
     var onSlip: (() -> Void)?
+    var onSkip: (() -> Void)?
     var onEdit: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -18,6 +20,14 @@ struct HabitRowView: View {
 
     private var isSlip: Bool {
         log?.isSlip ?? false
+    }
+
+    private var isSkipped: Bool {
+        log?.isSkipped ?? false
+    }
+
+    private var isCleanQuit: Bool {
+        habit.type == .quit && !isSlip
     }
 
     private var streakCount: Int {
@@ -118,11 +128,19 @@ struct HabitRowView: View {
                                     Text("Slipped")
                                         .font(.hostGrotesk(.semibold, size: 11))
                                         .foregroundStyle(Color.red)
-                                } else if isCompleted {
-                                    Text("Stayed Clean")
+                                } else {
+                                    Text("Clean · 1/1")
                                         .font(.hostGrotesk(.medium, size: 11))
                                         .foregroundStyle(Color.cobaltBlue)
                                 }
+                            } else if isSkipped {
+                                Text("Skipped")
+                                    .font(.hostGrotesk(.medium, size: 11))
+                                    .foregroundStyle(Color.mutedText)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2.5)
+                                    .background(Color.pageGround)
+                                    .clipShape(Capsule())
                             } else {
                                 let target = max(1, habit.targetValue)
                                 let current = log?.progressValue ?? (isCompleted ? target : 0)
@@ -144,6 +162,16 @@ struct HabitRowView: View {
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2.5)
                                     .background(Color.pageGround)
+                                    .clipShape(Capsule())
+                            }
+
+                            ForEach(habit.tags, id: \.self) { tag in
+                                Text("#\(tag)")
+                                    .font(.hostGrotesk(.medium, size: 10))
+                                    .foregroundStyle(Color.cobaltBlue)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2.5)
+                                    .background(Color.cobaltBlue.opacity(0.08))
                                     .clipShape(Capsule())
                             }
 
@@ -260,6 +288,16 @@ struct HabitRowView: View {
             }
         }
         .contextMenu {
+            if let onSkip, habit.type == .build {
+                Button {
+                    onSkip()
+                } label: {
+                    Label(
+                        isSkipped ? "Unskip Today" : (isSubscribed ? "Skip Today" : "Skip Today (Pro)"),
+                        systemImage: "forward.frame"
+                    )
+                }
+            }
             if let onEdit {
                 Button {
                     onEdit()
