@@ -208,7 +208,7 @@ jobs:
           if [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
             ./gradlew assembleRelease --no-daemon
           else
-            gradle wrapper --gradle-version 8.7
+            gradle wrapper --gradle-version 8.11.1
             ./gradlew assembleRelease --no-daemon
           fi
 

@@ -148,6 +148,13 @@ private struct HabitLogRowPayload: Codable, Sendable {
     let updated_at: String
 }
 
+private struct DailyMoodRowPayload: Codable, Sendable {
+    let user_id: UUID
+    let date: String
+    let mood: String
+    let updated_at: String
+}
+
 private struct UserPreferencesRowPayload: Codable, Sendable {
     let user_id: UUID
     let week_start_day: String
@@ -772,6 +779,23 @@ final class SupabaseSyncService {
         try await Self.upsertRow(client: client, table: "friend_connections", payload: payload, onConflict: "user_id_a,user_id_b")
     }
 
+    /// Upsert or delete a daily mood emoji for the authenticated user.
+    func syncMood(dateString: String, emoji: String?) async {
+        guard let client, let userID = await currentUserID() else { return }
+        try? await ensureUser()
+        if let emoji, !emoji.isEmpty {
+            let payload = DailyMoodRowPayload(
+                user_id: userID,
+                date: dateString,
+                mood: emoji,
+                updated_at: Self.iso8601TimestampString(for: .now)
+            )
+            try? await Self.upsertRow(client: client, table: "daily_moods", payload: payload, onConflict: "user_id,date")
+        } else {
+            try? await Self.deleteDailyMoodRow(client: client, userID: userID.uuidString, dateString: dateString)
+        }
+    }
+
     // MARK: - Nonisolated Postgrest Helpers (Swift 6 Sendable Safety)
 
     private nonisolated static func upsertRow<T: Encodable & Sendable>(
@@ -853,6 +877,18 @@ final class SupabaseSyncService {
             .delete()
             .eq("id", value: id)
             .eq("user_id", value: userID)
+            .execute()
+    }
+
+    private nonisolated static func deleteDailyMoodRow(
+        client: SupabaseClient,
+        userID: String,
+        dateString: String
+    ) async throws {
+        _ = try await client.from("daily_moods")
+            .delete()
+            .eq("user_id", value: userID)
+            .eq("date", value: dateString)
             .execute()
     }
 
