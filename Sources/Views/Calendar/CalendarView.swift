@@ -399,11 +399,12 @@ struct CalendarView: View {
 
     // MARK: - Done Today Card
     private var doneTodayCard: some View {
+        let start = calendar.startOfDay(for: selectedDay)
         let completedHabitsForSelectedDay = filteredHabits.filter { habit in
-            let start = calendar.startOfDay(for: selectedDay)
-            return habit.logs.contains {
-                calendar.isDate($0.date, inSameDayAs: start) && $0.isCompleted
-            }
+            habit.isScheduled(on: selectedDay) && isHabitCompleted(habit, on: selectedDay)
+        }
+        let slippedHabitsForSelectedDay = filteredHabits.filter { habit in
+            habit.type == .quit && habit.logs.contains { calendar.isDate($0.date, inSameDayAs: start) && $0.isSlip }
         }
 
         return VStack(spacing: 12) {
@@ -419,7 +420,7 @@ struct CalendarView: View {
                     .foregroundStyle(Color.mutedText)
             }
 
-            if completedHabitsForSelectedDay.isEmpty {
+            if completedHabitsForSelectedDay.isEmpty && slippedHabitsForSelectedDay.isEmpty {
                 HStack {
                     Spacer()
                     Text("No habits data for this date")
@@ -442,7 +443,7 @@ struct CalendarView: View {
                                     .foregroundStyle(Color.cobaltBlue)
                             }
 
-                            Text(habit.title)
+                            Text(habit.type == .quit ? "\(habit.title) (Clean)" : habit.title)
                                 .font(.hostGrotesk(.regular, size: 14))
                                 .foregroundStyle(Color.primaryText)
 
@@ -460,6 +461,31 @@ struct CalendarView: View {
                         }
                         .padding(.vertical, 4)
                     }
+
+                    ForEach(slippedHabitsForSelectedDay) { habit in
+                        HStack(spacing: 10) {
+                            ZStack {
+                                Circle()
+                                    .fill(Color.negativeRed.opacity(0.12))
+                                    .frame(width: 26, height: 26)
+
+                                Image(systemName: habit.iconName)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Color.negativeRed)
+                            }
+
+                            Text("\(habit.title) (Slipped)")
+                                .font(.hostGrotesk(.regular, size: 14))
+                                .foregroundStyle(Color.negativeRed)
+
+                            Spacer()
+
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(Color.negativeRed)
+                        }
+                        .padding(.vertical, 4)
+                    }
                 }
             }
         }
@@ -469,6 +495,19 @@ struct CalendarView: View {
     }
 
     // MARK: - Helpers
+
+    private func isHabitCompleted(_ habit: Habit, on date: Date) -> Bool {
+        let start = calendar.startOfDay(for: date)
+        let log = habit.logs.first { calendar.isDate($0.date, inSameDayAs: start) }
+        if habit.type == .quit {
+            if log?.isSlip == true { return false }
+            let createdDay = calendar.startOfDay(for: habit.createdAt)
+            if start < createdDay && log == nil { return false }
+            if start > calendar.startOfDay(for: .now) { return false }
+            return true
+        }
+        return log?.isCompleted == true
+    }
 
     private var monthHeaderTitle: String {
         let formatter = DateFormatter()
@@ -485,15 +524,10 @@ struct CalendarView: View {
     }
 
     private func completionRate(for date: Date) -> Double {
-        let weekday = calendar.component(.weekday, from: date) - 1 // 0=Sun..6=Sat
-        let scheduled = filteredHabits.filter { $0.scheduleDays.isEmpty || $0.scheduleDays.contains(weekday) }
+        let scheduled = filteredHabits.filter { $0.isScheduled(on: date) }
         guard !scheduled.isEmpty else { return 0 }
 
-        let start = calendar.startOfDay(for: date)
-        let done = scheduled.filter { habit in
-            habit.logs.contains { calendar.isDate($0.date, inSameDayAs: start) && $0.isCompleted }
-        }.count
-
+        let done = scheduled.filter { isHabitCompleted($0, on: date) }.count
         return Double(done) / Double(scheduled.count)
     }
 
@@ -517,15 +551,11 @@ struct CalendarView: View {
 
         var date = monthInterval.start
         while date < monthInterval.end {
-            let weekday = calendar.component(.weekday, from: date) - 1
-            let scheduled = filteredHabits.filter { $0.scheduleDays.isEmpty || $0.scheduleDays.contains(weekday) }
+            let scheduled = filteredHabits.filter { $0.isScheduled(on: date) }
 
             if !scheduled.isEmpty {
                 totalScheduled += scheduled.count
-                let start = calendar.startOfDay(for: date)
-                let completedOnDay = scheduled.filter { habit in
-                    habit.logs.contains { calendar.isDate($0.date, inSameDayAs: start) && $0.isCompleted }
-                }.count
+                let completedOnDay = scheduled.filter { isHabitCompleted($0, on: date) }.count
 
                 totalDone += completedOnDay
                 if completedOnDay == scheduled.count {
@@ -547,7 +577,9 @@ struct CalendarView: View {
         let avg = Double(totalDone) / Double(max(1, daysInMonth))
 
         let allLogs = filteredHabits.flatMap { $0.logs }
-        let overallDone = allLogs.filter { $0.isCompleted }.count
+        let overallDone = filteredHabits.reduce(0) { sum, habit in
+            sum + habit.logs.filter { habit.type == .quit ? !$0.isSlip : $0.isCompleted }.count
+        }
         let oRate = allLogs.isEmpty ? mRate : Double(overallDone) / Double(max(1, allLogs.count))
 
         return CalendarComputedStats(

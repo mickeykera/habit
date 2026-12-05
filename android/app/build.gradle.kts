@@ -19,8 +19,8 @@ android {
         applicationId = "com.legacy.HabitTracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -99,7 +99,8 @@ dependencies {
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
-    // Google Mobile Ads (AdMob) & Google Play Billing
+    // Google Mobile Ads (AdMob), Google Play Billing & Health Connect
     implementation("com.google.android.gms:play-services-ads:24.9.0")
     implementation("com.android.billingclient:billing-ktx:7.1.1")
+    implementation("androidx.health.connect:connect-client:1.1.0")
 }

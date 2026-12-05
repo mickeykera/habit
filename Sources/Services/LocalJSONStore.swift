@@ -1,5 +1,8 @@
 import Foundation
 import SwiftData
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 /// Persistent on-device JSON storage (`Documents/habit_tracker_data.json`).
 /// Keeps habits, completion logs, preferences, and profile info saved locally as a portable JSON file.
@@ -47,6 +50,7 @@ enum LocalJSONStore {
         let description: String?
         let customIcon: String?
         let groupName: String?
+        let tags: [String]?
         let type: String
         let goalPeriodType: String?
         let goalPeriodDays: Int?
@@ -77,6 +81,7 @@ enum LocalJSONStore {
         let date: String
         let isCompleted: Bool
         let isSlip: Bool
+        let isSkipped: Bool?
         let progressValue: Int?
         let memo: String?
     }
@@ -110,6 +115,7 @@ enum LocalJSONStore {
                         date: dateFormatter.string(from: log.date),
                         isCompleted: log.isCompleted,
                         isSlip: log.isSlip,
+                        isSkipped: log.isSkipped,
                         progressValue: log.progressValue,
                         memo: log.memo
                     )
@@ -121,6 +127,7 @@ enum LocalJSONStore {
                 description: habit.habitDescription,
                 customIcon: habit.customIcon,
                 groupName: habit.groupName,
+                tags: habit.tags.isEmpty ? nil : habit.tags,
                 type: habit.typeRawValue,
                 goalPeriodType: habit.goalPeriodType,
                 goalPeriodDays: habit.goalPeriodDays,
@@ -172,6 +179,58 @@ enum LocalJSONStore {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(payload) else { return }
         try? data.write(to: fileURL, options: [.atomic])
+        syncWidgetSnapshot(habits: habits)
+    }
+
+    private struct WidgetSnapshotPayload: Codable, Sendable {
+        let dateLabel: String
+        let completed: Int
+        let total: Int
+        let lines: [String]
+    }
+
+    private static func syncWidgetSnapshot(habits: [Habit]) {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: .now)
+        let active = habits.filter { !$0.isArchived && $0.isScheduled(on: today) }
+        var completedCount = 0
+        var lines: [String] = []
+
+        for habit in active {
+            let log = habit.logs.first { cal.isDate($0.date, inSameDayAs: today) }
+            let createdDay = cal.startOfDay(for: habit.createdAt)
+            let isDone: Bool
+            if habit.type == .quit {
+                isDone = log?.isSlip != true && today >= createdDay
+            } else {
+                isDone = log?.isCompleted == true
+            }
+            if isDone { completedCount += 1 }
+            if lines.count < 4 {
+                let mark = (habit.type == .quit && log?.isSlip == true) ? "✕" : (isDone ? "✓" : "○")
+                lines.append("\(mark) \(habit.title)")
+            }
+        }
+
+        if lines.isEmpty {
+            lines = ["Tap to add your first habit"]
+        }
+        let df = DateFormatter()
+        df.dateFormat = "EEE, MMM dd"
+        let snapshot = WidgetSnapshotPayload(
+            dateLabel: df.string(from: today),
+            completed: completedCount,
+            total: active.count,
+            lines: lines
+        )
+        if let encoded = try? JSONEncoder().encode(snapshot) {
+            let shared = UserDefaults(suiteName: "group.com.legacy.HabitTracker")
+            shared?.set(encoded, forKey: "habit_widget_snapshot_json")
+            UserDefaults.standard.set(encoded, forKey: "habit_widget_snapshot_json")
+        }
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
     }
 
     static func exportJSONString(modelContext: ModelContext) -> String? {
@@ -249,6 +308,7 @@ enum LocalJSONStore {
                             date: dateStr,
                             isCompleted: logDict["isCompleted"] as? Bool ?? false,
                             isSlip: logDict["isSlip"] as? Bool ?? false,
+                            isSkipped: logDict["isSkipped"] as? Bool,
                             progressValue: logDict["progressValue"] as? Int,
                             memo: logDict["memo"] as? String
                         )
@@ -262,6 +322,7 @@ enum LocalJSONStore {
                     description: nil,
                     customIcon: nil,
                     groupName: nil,
+                    tags: nil,
                     type: typeStr,
                     goalPeriodType: nil,
                     goalPeriodDays: nil,
@@ -333,6 +394,7 @@ enum LocalJSONStore {
                 existing.habitDescription = item.description ?? ""
                 existing.customIcon = item.customIcon ?? ""
                 existing.groupName = item.groupName ?? "General"
+                existing.tags = item.tags ?? []
                 existing.type = type
                 existing.goalPeriodType = item.goalPeriodType ?? "day"
                 existing.goalPeriodDays = max(1, item.goalPeriodDays ?? 1)
@@ -360,6 +422,7 @@ enum LocalJSONStore {
                     habitDescription: item.description ?? "",
                     customIcon: item.customIcon ?? "",
                     groupName: item.groupName ?? "General",
+                    tags: item.tags ?? [],
                     type: type,
                     goalPeriodType: item.goalPeriodType ?? "day",
                     goalPeriodDays: item.goalPeriodDays ?? 1,
@@ -396,6 +459,7 @@ enum LocalJSONStore {
                 if let existingLog = targetHabit.logs.first(where: { Calendar.current.isDate($0.date, inSameDayAs: day) }) {
                     existingLog.isCompleted = logItem.isCompleted
                     existingLog.isSlip = logItem.isSlip
+                    existingLog.isSkipped = logItem.isSkipped ?? false
                     existingLog.progressValue = logItem.progressValue ?? 0
                     existingLog.memo = logItem.memo ?? ""
                 } else {
@@ -405,6 +469,7 @@ enum LocalJSONStore {
                         date: day,
                         isCompleted: logItem.isCompleted,
                         isSlip: logItem.isSlip,
+                        isSkipped: logItem.isSkipped ?? false,
                         progressValue: logItem.progressValue ?? 0,
                         memo: logItem.memo ?? "",
                         habit: targetHabit

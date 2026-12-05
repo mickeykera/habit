@@ -2,9 +2,46 @@ import SwiftUI
 
 // MARK: - Design Tokens: Colors
 
+enum WallpaperOption: String, CaseIterable, Identifiable {
+    case cleanWhite = "default"
+    case cobaltMist = "cobalt_mist"
+    case warmSand = "warm_sand"
+    case sagePaper = "sage_paper"
+    case lavenderHaze = "lavender_haze"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .cleanWhite: return "Clean White"
+        case .cobaltMist: return "Cobalt Mist"
+        case .warmSand: return "Warm Sand"
+        case .sagePaper: return "Sage Paper"
+        case .lavenderHaze: return "Lavender Haze"
+        }
+    }
+
+    var isPro: Bool {
+        self != .cleanWhite
+    }
+
+    var groundColor: Color {
+        switch self {
+        case .cleanWhite: return Color(red: 0xFF / 255.0, green: 0xFF / 255.0, blue: 0xFF / 255.0)
+        case .cobaltMist: return Color(red: 0xF0 / 255.0, green: 0xF4 / 255.0, blue: 0xFF / 255.0)
+        case .warmSand: return Color(red: 0xFA / 255.0, green: 0xF6 / 255.0, blue: 0xEE / 255.0)
+        case .sagePaper: return Color(red: 0xF2 / 255.0, green: 0xF7 / 255.0, blue: 0xF4 / 255.0)
+        case .lavenderHaze: return Color(red: 0xF5 / 255.0, green: 0xF3 / 255.0, blue: 0xFF / 255.0)
+        }
+    }
+}
+
 extension Color {
-    /// Crisp White page background (#FFFFFF)
-    static let pageGround = Color(red: 0xFF / 255.0, green: 0xFF / 255.0, blue: 0xFF / 255.0)
+    /// Dynamic page background (#FFFFFF by default, Pro wallpapers supported)
+    static var pageGround: Color {
+        let key = UserDefaults.standard.string(forKey: "wallpaperTheme") ?? "default"
+        return (WallpaperOption(rawValue: key) ?? .cleanWhite).groundColor
+    }
     /// Flat neutral card / alternate surface (#F7F6F6)
     static let cardSurface = Color(red: 0xF7 / 255.0, green: 0xF6 / 255.0, blue: 0xF6 / 255.0)
     /// Primary text (#201F20)

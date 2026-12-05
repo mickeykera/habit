@@ -49,6 +49,9 @@ enum StreakCalculator: Sendable {
                     if log?.isCompleted == true {
                         streak += 1
                         allowIncompleteToday = false
+                    } else if log?.isSkipped == true {
+                        // Skipped day preserves streak without breaking
+                        allowIncompleteToday = false
                     } else if allowIncompleteToday {
                         // Today is still underway; examine prior scheduled days without breaking yet
                         allowIncompleteToday = false

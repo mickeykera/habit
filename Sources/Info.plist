@@ -30,6 +30,8 @@
 	</array>
 	<key>NSUserNotificationsUsageDescription</key>
 	<string>HabitTracker sends reminders at the times you choose to help you complete your habits.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>HabitTracker reads mood, mindfulness, resting heart rate, and HRV data from Apple Health to power your Moods and Stress Meter.</string>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
