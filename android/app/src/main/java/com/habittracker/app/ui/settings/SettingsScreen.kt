@@ -103,6 +103,8 @@ import com.habittracker.app.notifications.ReminderScheduler
 import com.habittracker.app.service.DailyQuote
 import com.habittracker.app.service.DailyQuotesService
 import com.habittracker.app.service.SupabaseSyncService
+import com.habittracker.app.ui.components.DailyQuoteIllustration
+import com.habittracker.app.ui.components.StressPulseGraphic
 import com.habittracker.app.ui.today.AddHabitDialog
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -489,9 +491,10 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.MonitorHeart, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(16.dp))
                         Text("Stress Meter", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText)
+                        StressPulseGraphic()
                     }
                     Text(
                         text = if (healthSnapshot.hasPermission) "Health Linked" else "Grant Health Access",
@@ -1481,6 +1484,9 @@ fun SettingsScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        DailyQuoteIllustration(size = 64.dp)
+                    }
                     if (isLoadingQuote) {
                         Text("Searching the internet for today's quote...", fontSize = 13.sp, color = MutedText)
                     } else if (currentQuote != null) {

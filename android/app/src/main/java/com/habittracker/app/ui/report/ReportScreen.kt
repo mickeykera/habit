@@ -1,5 +1,7 @@
 package com.habittracker.app.ui.report
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -68,6 +70,8 @@ import com.habittracker.app.theme.NegativeRed
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
 import com.habittracker.app.theme.SecondaryText
+import com.habittracker.app.ui.components.AppMotion
+import com.habittracker.app.ui.components.rememberReducedMotion
 import com.habittracker.app.ui.components.HabitIconResolver
 import com.habittracker.app.ui.components.HairlineDivider
 import java.time.DayOfWeek
@@ -585,6 +589,16 @@ private fun SummaryHeroCard(
                 Text(subtitle, fontSize = 12.sp, color = SecondaryText)
             }
 
+            val reducedMotion = rememberReducedMotion()
+            val animatedSweep by animateFloatAsState(
+                targetValue = (percent.coerceIn(0, 100) / 100f) * 360f,
+                animationSpec = tween(
+                    durationMillis = if (reducedMotion) 120 else 360,
+                    easing = AppMotion.UiEaseOut
+                ),
+                label = "summaryRingSweep"
+            )
+
             Box(
                 modifier = Modifier.size(56.dp),
                 contentAlignment = Alignment.Center
@@ -600,7 +614,7 @@ private fun SummaryHeroCard(
                     drawArc(
                         color = CobaltBlue,
                         startAngle = -90f,
-                        sweepAngle = (percent.coerceIn(0, 100) / 100f) * 360f,
+                        sweepAngle = animatedSweep,
                         useCenter = false,
                         style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
                     )
@@ -623,6 +637,15 @@ private fun SummaryHeroCard(
                 verticalAlignment = Alignment.Bottom
             ) {
                 dailyBars.forEachIndexed { idx, ratio ->
+                    val targetHeight = if (ratio > 0f) ratio.coerceIn(0.06f, 1f) else 0.05f
+                    val animatedHeight by animateFloatAsState(
+                        targetValue = targetHeight,
+                        animationSpec = tween(
+                            durationMillis = if (reducedMotion) 120 else 340,
+                            easing = AppMotion.UiEaseOut
+                        ),
+                        label = "bar_$idx"
+                    )
                     Column(
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -636,11 +659,10 @@ private fun SummaryHeroCard(
                                 .background(PageGround),
                             contentAlignment = Alignment.BottomCenter
                         ) {
-                            val clamped = ratio.coerceIn(0.04f, 1f)
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .fillMaxHeight(if (ratio > 0f) clamped else 0.05f)
+                                    .fillMaxHeight(animatedHeight)
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(if (ratio > 0f) CobaltBlue else Hairline)
                             )

@@ -421,14 +421,14 @@ struct CalendarView: View {
             }
 
             if completedHabitsForSelectedDay.isEmpty && slippedHabitsForSelectedDay.isEmpty {
-                HStack {
-                    Spacer()
+                VStack(spacing: 6) {
+                    CalendarCalmIllustration(size: 52)
                     Text("No habits data for this date")
                         .font(.hostGrotesk(.regular, size: 13))
                         .foregroundStyle(Color.mutedText)
-                        .padding(.vertical, 8)
-                    Spacer()
                 }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
             } else {
                 VStack(spacing: 8) {
                     ForEach(completedHabitsForSelectedDay) { habit in

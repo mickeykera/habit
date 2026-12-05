@@ -139,6 +139,7 @@ struct ReportView: View {
                         .stroke(Color.cobaltBlue, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .frame(width: 56, height: 56)
+                        .animation(.snappySpring, value: percent)
 
                     Text("\(percent)%")
                         .font(.hostGrotesk(.bold, size: 12))
@@ -158,6 +159,7 @@ struct ReportView: View {
                                     RoundedRectangle(cornerRadius: 4)
                                         .fill(ratio > 0 ? Color.cobaltBlue : Color.hairline)
                                         .frame(height: max(3, geo.size.height * CGFloat(min(max(ratio, 0), 1))))
+                                        .animation(.snappySpring, value: ratio)
                                 }
                             }
                             .frame(height: 44)
@@ -703,7 +705,8 @@ struct ReportView: View {
     }
 
     private var emptyHabitsCard: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
+            EmptyHabitsIllustration(size: 88)
             Text("No active habits")
                 .font(.hostGrotesk(.medium, size: 16))
                 .foregroundStyle(Color.secondaryText)

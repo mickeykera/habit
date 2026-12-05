@@ -24,6 +24,12 @@ struct CheckInMethodSheet: View {
                     .foregroundStyle(Color.secondaryText)
             }
 
+            HStack {
+                Spacer()
+                CheckInOnboardingIllustration(method: selected)
+                Spacer()
+            }
+
             VStack(spacing: 10) {
                 optionCard(
                     title: "Tap to Check In",
