@@ -61,7 +61,7 @@ class HabitWidgetProvider : AppWidgetProvider() {
 
             val dao = AppDatabase.getInstance(context).habitDao()
             val activeHabits = dao.getAllHabits().filter { !it.isArchived && it.isScheduledOnDate(today) }
-            val logs = dao.getLogsForDate(todayStr).associateBy { it.habitId }
+            val logs = dao.getLogsInRange(todayStr, todayStr).associateBy { it.habitId }
 
             var completedCount = 0
             val lines = mutableListOf<String>()
