@@ -495,7 +495,7 @@ struct TodayView: View {
         LocalJSONStore.save(modelContext: modelContext)
         autoSyncDailyStats()
         if let updated = logFor(habit: habit), syncService.isConfigured {
-            syncLogToCloud(updated, habitID: habit.id)
+            syncLogToCloud(updated, habitId: habit.id)
         }
     }
 
@@ -517,7 +517,7 @@ struct TodayView: View {
         try? modelContext.save()
         LocalJSONStore.save(modelContext: modelContext)
         if let updated = logFor(habit: habit), syncService.isConfigured {
-            syncLogToCloud(updated, habitID: habit.id)
+            syncLogToCloud(updated, habitId: habit.id)
         }
     }
 
