@@ -49,7 +49,6 @@ import com.habittracker.app.health.HealthDataManager
 import com.habittracker.app.health.HealthProvider
 import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
-import com.habittracker.app.theme.CobaltTint
 import com.habittracker.app.theme.Hairline
 import com.habittracker.app.theme.MutedText
 import com.habittracker.app.theme.PrimaryText
@@ -94,7 +93,7 @@ fun HealthConnectionDialog(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(CobaltTint),
+                            .background(CobaltBlue.copy(alpha = 0.12f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
