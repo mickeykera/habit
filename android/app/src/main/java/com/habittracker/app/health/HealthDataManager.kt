@@ -24,15 +24,67 @@ import kotlin.math.roundToInt
 
 enum class HealthProvider(
     val displayName: String,
-    val packageName: String?
+    val primaryPackage: String?,
+    val candidatePackages: List<String> = listOfNotNull(primaryPackage)
 ) {
-    HEALTH_CONNECT("Health Connect", "com.google.android.apps.healthdata"),
-    HUAWEI_HEALTH("Huawei Health", "com.huawei.health"),
-    SAMSUNG_HEALTH("Samsung Health", "com.sec.android.app.shealth"),
-    XIAOMI_FITNESS("Mi Fitness", "com.mi.health"),
-    GOOGLE_FIT("Google Fit", "com.google.android.apps.fitness"),
-    UNAVAILABLE("Device Health", null)
+    HEALTH_CONNECT(
+        displayName = "Health Connect",
+        primaryPackage = "com.google.android.apps.healthdata",
+        candidatePackages = listOf(
+            "com.google.android.apps.healthdata",
+            "com.google.android.healthconnect.controller"
+        )
+    ),
+    HUAWEI_HEALTH(
+        displayName = "Huawei Health",
+        primaryPackage = "com.huawei.health"
+    ),
+    HONOR_HEALTH(
+        displayName = "Honor Health",
+        primaryPackage = "com.hihonor.health"
+    ),
+    SAMSUNG_HEALTH(
+        displayName = "Samsung Health",
+        primaryPackage = "com.sec.android.app.shealth"
+    ),
+    XIAOMI_FITNESS(
+        displayName = "Mi Fitness",
+        primaryPackage = "com.mi.health",
+        candidatePackages = listOf(
+            "com.mi.health",
+            "com.xiaomi.hm.health",
+            "com.huami.watch.hmwatchmanager"
+        )
+    ),
+    OPPO_HEALTH(
+        displayName = "OHealth / HeyTap Health",
+        primaryPackage = "com.heytap.health",
+        candidatePackages = listOf(
+            "com.oplus.health",
+            "com.heytap.health.international",
+            "com.heytap.health",
+            "com.oneplus.health.international"
+        )
+    ),
+    VIVO_HEALTH(
+        displayName = "vivo Health",
+        primaryPackage = "com.vivo.health"
+    ),
+    GOOGLE_FIT(
+        displayName = "Google Fit",
+        primaryPackage = "com.google.android.apps.fitness"
+    ),
+    UNAVAILABLE(
+        displayName = "Device Health",
+        primaryPackage = null,
+        candidatePackages = emptyList()
+    )
 }
+
+data class InstalledHealthOption(
+    val provider: HealthProvider,
+    val packageName: String
+)
 
 data class DeviceHealthProfile(
     val deviceDisplayName: String,
@@ -41,7 +93,8 @@ data class DeviceHealthProfile(
     val providerPackage: String?,
     val isProviderInstalled: Boolean,
     val canInstallHealthConnect: Boolean,
-    val supportsDirectHealthConnect: Boolean
+    val supportsDirectHealthConnect: Boolean,
+    val installedAlternatives: List<InstalledHealthOption> = emptyList()
 )
 
 data class HealthMetricsSnapshot(
@@ -60,6 +113,7 @@ data class HealthMetricsSnapshot(
 object HealthDataManager {
     private const val PREFS_NAME = "habit_health_companion_prefs"
     private const val KEY_LINKED_PROVIDER = "linked_provider_name"
+    private const val KEY_PREFERRED_PROVIDER = "preferred_provider_override"
 
     val permissions: Set<String> = setOf(
         HealthPermission.getReadPermission(HeartRateRecord::class),
@@ -96,6 +150,10 @@ object HealthDataManager {
         }
     }
 
+    private fun firstInstalledPackage(context: Context, provider: HealthProvider): String? {
+        return provider.candidatePackages.firstOrNull { isPackageInstalled(context, it) }
+    }
+
     private fun friendlyDeviceName(): String {
         val model = Build.MODEL.orEmpty().trim()
         val brand = Build.BRAND.orEmpty().trim()
@@ -110,6 +168,8 @@ object HealthDataManager {
             upperModel.startsWith("JAD-") -> "Huawei P50 Pro"
             upperModel.startsWith("ABR-") -> "Huawei P50"
             upperModel.startsWith("LNA-") || upperModel.startsWith("MNA-") -> "Huawei P60"
+            upperModel.startsWith("HBN-") -> "Huawei Pura 70"
+            upperModel.startsWith("VOG-") || upperModel.startsWith("ELE-") -> "Huawei P30"
             upperModel.startsWith("SM-") && brand.equals("samsung", ignoreCase = true) -> "Samsung $model"
             brand.equals("google", ignoreCase = true) && model.contains("Pixel", ignoreCase = true) -> model
             brand.isNotBlank() && !model.startsWith(brand, ignoreCase = true) -> {
@@ -126,117 +186,263 @@ object HealthDataManager {
 
     private fun detectOsLabel(): String {
         val harmonyVersion = readSystemProperty("hw_sc.build.platform.version")
-        if (harmonyVersion.isNotBlank()) {
-            return "HarmonyOS $harmonyVersion"
-        }
+        if (harmonyVersion.isNotBlank()) return "HarmonyOS $harmonyVersion"
+
+        val magicOsVersion = readSystemProperty("ro.build.magic_api_level")
         val emuiVersion = readSystemProperty("ro.build.version.emui")
         if (emuiVersion.isNotBlank()) {
-            return emuiVersion.replace("EmotionUI_", "EMUI ")
+            return if (emuiVersion.startsWith("MagicUI", ignoreCase = true) || magicOsVersion.isNotBlank()) {
+                emuiVersion.replace("MagicUI_", "MagicOS ")
+            } else {
+                emuiVersion.replace("EmotionUI_", "EMUI ")
+            }
         }
+
+        val hyperOsVersion = readSystemProperty("ro.mi.os.version.name")
+        if (hyperOsVersion.isNotBlank()) return "HyperOS $hyperOsVersion"
+
+        val miuiVersion = readSystemProperty("ro.miui.ui.version.name")
+        if (miuiVersion.isNotBlank()) return "MIUI $miuiVersion"
+
+        val colorOsVersion = readSystemProperty("ro.build.version.opporom")
+        if (colorOsVersion.isNotBlank()) return "ColorOS $colorOsVersion"
+
+        val vivoOsVersion = readSystemProperty("ro.vivo.os.build.display.id")
+        if (vivoOsVersion.isNotBlank()) return vivoOsVersion
+
         return "Android ${Build.VERSION.RELEASE}"
+    }
+
+    fun setPreferredProviderOverride(context: Context, provider: HealthProvider?) {
+        val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+        if (provider == null) {
+            editor.remove(KEY_PREFERRED_PROVIDER)
+        } else {
+            editor.putString(KEY_PREFERRED_PROVIDER, provider.name)
+        }
+        editor.apply()
     }
 
     fun detectDeviceProfile(context: Context): DeviceHealthProfile {
         val manufacturer = Build.MANUFACTURER.lowercase()
         val brand = Build.BRAND.lowercase()
         val harmonyVersion = readSystemProperty("hw_sc.build.platform.version")
-        val isHuaweiFamily = manufacturer.contains("huawei") ||
-            brand.contains("huawei") ||
-            manufacturer.contains("honor") ||
-            brand.contains("honor") ||
-            harmonyVersion.isNotBlank()
+        val isHonorBrand = manufacturer.contains("honor") || brand.contains("honor")
+        val isHuaweiBrand = manufacturer.contains("huawei") || brand.contains("huawei") || harmonyVersion.isNotBlank()
+        val isXiaomiFamily = manufacturer.contains("xiaomi") || brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco")
+        val isOppoFamily = manufacturer.contains("oppo") || brand.contains("oppo") || brand.contains("oneplus") || brand.contains("realme") || manufacturer.contains("oneplus") || manufacturer.contains("realme")
+        val isVivoFamily = manufacturer.contains("vivo") || brand.contains("vivo") || brand.contains("iqoo") || manufacturer.contains("iqoo")
+        val isSamsung = manufacturer.contains("samsung") || brand.contains("samsung")
 
         val hcStatus = try {
             HealthConnectClient.getSdkStatus(context)
         } catch (_: Throwable) {
             HealthConnectClient.SDK_UNAVAILABLE
         }
+        val hcAvailable = hcStatus == HealthConnectClient.SDK_AVAILABLE
+        val hcInstallable = hcStatus == HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED
 
-        val hasHuaweiHealth = isPackageInstalled(context, HealthProvider.HUAWEI_HEALTH.packageName!!)
-        val hasSamsungHealth = isPackageInstalled(context, HealthProvider.SAMSUNG_HEALTH.packageName!!)
-        val hasMiFitness = isPackageInstalled(context, HealthProvider.XIAOMI_FITNESS.packageName!!)
-        val hasZeppLife = isPackageInstalled(context, "com.xiaomi.hm.health")
-        val hasGoogleFit = isPackageInstalled(context, HealthProvider.GOOGLE_FIT.packageName!!)
+        val installedList = mutableListOf<InstalledHealthOption>()
+        if (hcAvailable) {
+            val hcPkg = firstInstalledPackage(context, HealthProvider.HEALTH_CONNECT)
+                ?: HealthProvider.HEALTH_CONNECT.primaryPackage!!
+            installedList += InstalledHealthOption(HealthProvider.HEALTH_CONNECT, hcPkg)
+        }
+        val oemCandidates = listOf(
+            HealthProvider.HUAWEI_HEALTH,
+            HealthProvider.HONOR_HEALTH,
+            HealthProvider.SAMSUNG_HEALTH,
+            HealthProvider.XIAOMI_FITNESS,
+            HealthProvider.OPPO_HEALTH,
+            HealthProvider.VIVO_HEALTH,
+            HealthProvider.GOOGLE_FIT
+        )
+        for (p in oemCandidates) {
+            firstInstalledPackage(context, p)?.let { pkg ->
+                installedList += InstalledHealthOption(p, pkg)
+            }
+        }
 
         val deviceName = friendlyDeviceName()
         val osLabel = detectOsLabel()
 
-        // 1. Google Health Connect is actively available (Android 14+ or Play Services Health Connect installed)
-        if (hcStatus == HealthConnectClient.SDK_AVAILABLE && !isHuaweiFamily) {
+        // Honor explicit user provider selection if still valid/installed (or Health Connect)
+        val overrideName = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PREFERRED_PROVIDER, null)
+        val overrideProvider = overrideName?.let { runCatching { HealthProvider.valueOf(it) }.getOrNull() }
+        if (overrideProvider != null) {
+            if (overrideProvider == HealthProvider.HEALTH_CONNECT && hcAvailable) {
+                return DeviceHealthProfile(
+                    deviceDisplayName = deviceName,
+                    osLabel = osLabel,
+                    provider = HealthProvider.HEALTH_CONNECT,
+                    providerPackage = firstInstalledPackage(context, HealthProvider.HEALTH_CONNECT)
+                        ?: HealthProvider.HEALTH_CONNECT.primaryPackage,
+                    isProviderInstalled = true,
+                    canInstallHealthConnect = false,
+                    supportsDirectHealthConnect = true,
+                    installedAlternatives = installedList
+                )
+            }
+            val installedMatch = installedList.firstOrNull { it.provider == overrideProvider }
+            if (installedMatch != null && overrideProvider != HealthProvider.HEALTH_CONNECT) {
+                return DeviceHealthProfile(
+                    deviceDisplayName = deviceName,
+                    osLabel = osLabel,
+                    provider = overrideProvider,
+                    providerPackage = installedMatch.packageName,
+                    isProviderInstalled = true,
+                    canInstallHealthConnect = hcInstallable,
+                    supportsDirectHealthConnect = false,
+                    installedAlternatives = installedList
+                )
+            }
+        }
+
+        // 1. Google Health Connect actively available (Pixel, Android 14+ global phones, GMS phones with Health Connect)
+        if (hcAvailable && harmonyVersion.isBlank() && !isHuaweiBrand) {
             return DeviceHealthProfile(
                 deviceDisplayName = deviceName,
                 osLabel = osLabel,
                 provider = HealthProvider.HEALTH_CONNECT,
-                providerPackage = HealthProvider.HEALTH_CONNECT.packageName,
+                providerPackage = firstInstalledPackage(context, HealthProvider.HEALTH_CONNECT)
+                    ?: HealthProvider.HEALTH_CONNECT.primaryPackage,
                 isProviderInstalled = true,
                 canInstallHealthConnect = false,
-                supportsDirectHealthConnect = true
+                supportsDirectHealthConnect = true,
+                installedAlternatives = installedList
             )
         }
 
-        // 2. Huawei / HarmonyOS devices (e.g., Huawei P40) -> Huawei Health
-        if (isHuaweiFamily || hasHuaweiHealth) {
+        // 2. Huawei / HarmonyOS phones -> Huawei Health
+        val huaweiPkg = firstInstalledPackage(context, HealthProvider.HUAWEI_HEALTH)
+        if (isHuaweiBrand || (huaweiPkg != null && !isHonorBrand)) {
             return DeviceHealthProfile(
                 deviceDisplayName = deviceName,
                 osLabel = osLabel,
                 provider = HealthProvider.HUAWEI_HEALTH,
-                providerPackage = HealthProvider.HUAWEI_HEALTH.packageName,
-                isProviderInstalled = hasHuaweiHealth,
+                providerPackage = huaweiPkg ?: HealthProvider.HUAWEI_HEALTH.primaryPackage,
+                isProviderInstalled = huaweiPkg != null,
                 canInstallHealthConnect = false,
-                supportsDirectHealthConnect = false
+                supportsDirectHealthConnect = false,
+                installedAlternatives = installedList
             )
         }
 
-        // 3. Health Connect can be installed/updated via Play Store on non-Huawei Android
-        if (hcStatus == HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED) {
-            return DeviceHealthProfile(
-                deviceDisplayName = deviceName,
-                osLabel = osLabel,
-                provider = HealthProvider.HEALTH_CONNECT,
-                providerPackage = HealthProvider.HEALTH_CONNECT.packageName,
-                isProviderInstalled = false,
-                canInstallHealthConnect = true,
-                supportsDirectHealthConnect = false
-            )
+        // 3. Honor phones -> Honor Health (or Huawei Health on older pre-split EMUI Honor devices)
+        val honorPkg = firstInstalledPackage(context, HealthProvider.HONOR_HEALTH)
+        if (isHonorBrand || honorPkg != null) {
+            return if (honorPkg == null && huaweiPkg != null) {
+                DeviceHealthProfile(
+                    deviceDisplayName = deviceName,
+                    osLabel = osLabel,
+                    provider = HealthProvider.HUAWEI_HEALTH,
+                    providerPackage = huaweiPkg,
+                    isProviderInstalled = true,
+                    canInstallHealthConnect = hcInstallable,
+                    supportsDirectHealthConnect = false,
+                    installedAlternatives = installedList
+                )
+            } else {
+                DeviceHealthProfile(
+                    deviceDisplayName = deviceName,
+                    osLabel = osLabel,
+                    provider = HealthProvider.HONOR_HEALTH,
+                    providerPackage = honorPkg ?: HealthProvider.HONOR_HEALTH.primaryPackage,
+                    isProviderInstalled = honorPkg != null,
+                    canInstallHealthConnect = hcInstallable,
+                    supportsDirectHealthConnect = false,
+                    installedAlternatives = installedList
+                )
+            }
         }
 
-        // 4. Samsung device fallback -> Samsung Health
-        if (manufacturer.contains("samsung") || brand.contains("samsung") || hasSamsungHealth) {
+        // 4. Samsung phones -> Samsung Health (or installable Health Connect)
+        val samsungPkg = firstInstalledPackage(context, HealthProvider.SAMSUNG_HEALTH)
+        if (isSamsung || samsungPkg != null) {
             return DeviceHealthProfile(
                 deviceDisplayName = deviceName,
                 osLabel = osLabel,
                 provider = HealthProvider.SAMSUNG_HEALTH,
-                providerPackage = HealthProvider.SAMSUNG_HEALTH.packageName,
-                isProviderInstalled = hasSamsungHealth,
-                canInstallHealthConnect = false,
-                supportsDirectHealthConnect = false
+                providerPackage = samsungPkg ?: HealthProvider.SAMSUNG_HEALTH.primaryPackage,
+                isProviderInstalled = samsungPkg != null,
+                canInstallHealthConnect = hcInstallable,
+                supportsDirectHealthConnect = false,
+                installedAlternatives = installedList
             )
         }
 
-        // 5. Xiaomi / Redmi / POCO fallback -> Mi Fitness / Zepp Life
-        if (manufacturer.contains("xiaomi") || brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco") || hasMiFitness || hasZeppLife) {
-            val pkg = if (hasMiFitness) HealthProvider.XIAOMI_FITNESS.packageName else "com.xiaomi.hm.health"
+        // 5. Xiaomi / Redmi / POCO (MIUI / HyperOS) -> Mi Fitness / Zepp Life
+        val xiaomiPkg = firstInstalledPackage(context, HealthProvider.XIAOMI_FITNESS)
+        if (isXiaomiFamily || xiaomiPkg != null) {
             return DeviceHealthProfile(
                 deviceDisplayName = deviceName,
                 osLabel = osLabel,
                 provider = HealthProvider.XIAOMI_FITNESS,
-                providerPackage = pkg,
-                isProviderInstalled = hasMiFitness || hasZeppLife,
-                canInstallHealthConnect = false,
-                supportsDirectHealthConnect = false
+                providerPackage = xiaomiPkg ?: HealthProvider.XIAOMI_FITNESS.primaryPackage,
+                isProviderInstalled = xiaomiPkg != null,
+                canInstallHealthConnect = hcInstallable,
+                supportsDirectHealthConnect = false,
+                installedAlternatives = installedList
             )
         }
 
-        // 6. Google Fit fallback if installed
-        if (hasGoogleFit) {
+        // 6. OPPO / OnePlus / Realme (ColorOS / OxygenOS / Realme UI) -> OHealth / HeyTap Health
+        val oppoPkg = firstInstalledPackage(context, HealthProvider.OPPO_HEALTH)
+        if (isOppoFamily || oppoPkg != null) {
+            return DeviceHealthProfile(
+                deviceDisplayName = deviceName,
+                osLabel = osLabel,
+                provider = HealthProvider.OPPO_HEALTH,
+                providerPackage = oppoPkg ?: HealthProvider.OPPO_HEALTH.primaryPackage,
+                isProviderInstalled = oppoPkg != null,
+                canInstallHealthConnect = hcInstallable,
+                supportsDirectHealthConnect = false,
+                installedAlternatives = installedList
+            )
+        }
+
+        // 7. vivo / iQOO (OriginOS / FuntouchOS) -> vivo Health
+        val vivoPkg = firstInstalledPackage(context, HealthProvider.VIVO_HEALTH)
+        if (isVivoFamily || vivoPkg != null) {
+            return DeviceHealthProfile(
+                deviceDisplayName = deviceName,
+                osLabel = osLabel,
+                provider = HealthProvider.VIVO_HEALTH,
+                providerPackage = vivoPkg ?: HealthProvider.VIVO_HEALTH.primaryPackage,
+                isProviderInstalled = vivoPkg != null,
+                canInstallHealthConnect = hcInstallable,
+                supportsDirectHealthConnect = false,
+                installedAlternatives = installedList
+            )
+        }
+
+        // 8. Non-OEM Android phones where Health Connect can be installed/updated from Play Store
+        if (hcInstallable) {
+            return DeviceHealthProfile(
+                deviceDisplayName = deviceName,
+                osLabel = osLabel,
+                provider = HealthProvider.HEALTH_CONNECT,
+                providerPackage = HealthProvider.HEALTH_CONNECT.primaryPackage,
+                isProviderInstalled = false,
+                canInstallHealthConnect = true,
+                supportsDirectHealthConnect = false,
+                installedAlternatives = installedList
+            )
+        }
+
+        // 9. Google Fit fallback
+        val fitPkg = firstInstalledPackage(context, HealthProvider.GOOGLE_FIT)
+        if (fitPkg != null) {
             return DeviceHealthProfile(
                 deviceDisplayName = deviceName,
                 osLabel = osLabel,
                 provider = HealthProvider.GOOGLE_FIT,
-                providerPackage = HealthProvider.GOOGLE_FIT.packageName,
+                providerPackage = fitPkg,
                 isProviderInstalled = true,
                 canInstallHealthConnect = false,
-                supportsDirectHealthConnect = false
+                supportsDirectHealthConnect = false,
+                installedAlternatives = installedList
             )
         }
 
@@ -247,17 +453,14 @@ object HealthDataManager {
             providerPackage = null,
             isProviderInstalled = false,
             canInstallHealthConnect = false,
-            supportsDirectHealthConnect = false
+            supportsDirectHealthConnect = false,
+            installedAlternatives = installedList
         )
     }
 
     fun isAvailable(context: Context): Boolean {
         val profile = detectDeviceProfile(context)
         return profile.supportsDirectHealthConnect || profile.provider != HealthProvider.UNAVAILABLE
-    }
-
-    fun isHealthConnectDirectAvailable(context: Context): Boolean {
-        return detectDeviceProfile(context).supportsDirectHealthConnect
     }
 
     fun markPartnerProviderLinked(context: Context, provider: HealthProvider) {
@@ -337,6 +540,31 @@ object HealthDataManager {
                 Uri.parse("appmarket://details?id=$pkg"),
                 Uri.parse("https://appgallery.huawei.com/app/C10414141"),
                 Uri.parse("https://consumer.huawei.com/en/mobileservices/health/")
+            )
+            HealthProvider.HONOR_HEALTH -> listOf(
+                Uri.parse("market://details?id=$pkg"),
+                Uri.parse("appmarket://details?id=$pkg"),
+                Uri.parse("https://play.google.com/store/apps/details?id=$pkg")
+            )
+            HealthProvider.XIAOMI_FITNESS -> listOf(
+                Uri.parse("mimarket://details?id=$pkg"),
+                Uri.parse("market://details?id=$pkg"),
+                Uri.parse("https://play.google.com/store/apps/details?id=$pkg")
+            )
+            HealthProvider.SAMSUNG_HEALTH -> listOf(
+                Uri.parse("samsungapps://ProductDetail/$pkg"),
+                Uri.parse("market://details?id=$pkg"),
+                Uri.parse("https://play.google.com/store/apps/details?id=$pkg")
+            )
+            HealthProvider.OPPO_HEALTH -> listOf(
+                Uri.parse("heytapmarket://details?id=$pkg"),
+                Uri.parse("market://details?id=$pkg"),
+                Uri.parse("https://play.google.com/store/apps/details?id=$pkg")
+            )
+            HealthProvider.VIVO_HEALTH -> listOf(
+                Uri.parse("vivomarket://details?id=$pkg"),
+                Uri.parse("market://details?id=$pkg"),
+                Uri.parse("https://play.google.com/store/apps/details?id=$pkg")
             )
             else -> listOf(
                 Uri.parse("market://details?id=$pkg"),

@@ -4,15 +4,17 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -143,12 +145,20 @@ fun HealthConnectionDialog(
                         text = when (profile.provider) {
                             HealthProvider.HUAWEI_HEALTH ->
                                 "Huawei / HarmonyOS detected (${profile.deviceDisplayName}). Google Health Connect is unsupported here, so HabitTracker uses Huawei Health."
+                            HealthProvider.HONOR_HEALTH ->
+                                "Honor / MagicOS detected (${profile.deviceDisplayName}). HabitTracker uses Honor Health to sync your wellness metrics."
                             HealthProvider.SAMSUNG_HEALTH ->
                                 "Samsung device detected (${profile.deviceDisplayName}). Connect Samsung Health to track stress & resting HR."
                             HealthProvider.XIAOMI_FITNESS ->
-                                "Xiaomi ecosystem detected (${profile.deviceDisplayName}). Connect ${profile.provider.displayName}."
+                                "Xiaomi / Redmi / POCO (${profile.osLabel}) detected. HabitTracker uses ${profile.provider.displayName} (Mi Fitness / Zepp)."
+                            HealthProvider.OPPO_HEALTH ->
+                                "OPPO / OnePlus / Realme (${profile.osLabel}) detected. HabitTracker uses ${profile.provider.displayName}."
+                            HealthProvider.VIVO_HEALTH ->
+                                "vivo / iQOO (${profile.osLabel}) detected. HabitTracker uses vivo Health."
                             HealthProvider.HEALTH_CONNECT ->
                                 "Standard Android detected (${profile.deviceDisplayName}). Install or open Health Connect to grant vitals access."
+                            HealthProvider.GOOGLE_FIT ->
+                                "Google Fit detected on ${profile.deviceDisplayName}. Open Google Fit or sync your vitals below."
                             else ->
                                 "Detected ${profile.deviceDisplayName}. Link ${profile.provider.displayName} or record today's vitals below."
                         },
@@ -156,6 +166,45 @@ fun HealthConnectionDialog(
                         color = SecondaryText,
                         lineHeight = 15.sp
                     )
+                }
+            }
+
+            // Switch health app if multiple providers are installed
+            if (profile.installedAlternatives.size > 1) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Installed Health Apps on Device",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MutedText
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        profile.installedAlternatives.forEach { alt ->
+                            val isSelected = alt.provider == profile.provider
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) CobaltBlue else CardSurface)
+                                    .clickable {
+                                        HealthDataManager.setPreferredProviderOverride(context, alt.provider)
+                                        onLinkedAndSynced()
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = alt.provider.displayName,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isSelected) Color.White else SecondaryText
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

@@ -11,11 +11,21 @@
 
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
+        <package android:name="com.google.android.healthconnect.controller" />
         <package android:name="com.huawei.health" />
         <package android:name="com.huawei.appmarket" />
+        <package android:name="com.hihonor.health" />
+        <package android:name="com.hihonor.appmarket" />
         <package android:name="com.sec.android.app.shealth" />
         <package android:name="com.mi.health" />
         <package android:name="com.xiaomi.hm.health" />
+        <package android:name="com.huami.watch.hmwatchmanager" />
+        <package android:name="com.xiaomi.market" />
+        <package android:name="com.heytap.health" />
+        <package android:name="com.heytap.health.international" />
+        <package android:name="com.oplus.health" />
+        <package android:name="com.oneplus.health.international" />
+        <package android:name="com.vivo.health" />
         <package android:name="com.google.android.apps.fitness" />
         <package android:name="com.android.vending" />
     </queries>

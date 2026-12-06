@@ -65,14 +65,26 @@ final class HealthDataManager {
 
     private static func mapAppleIdentifier(_ id: String) -> String {
         switch id {
-        case "iPhone14,7": return "iPhone 14"
-        case "iPhone14,8": return "iPhone 14 Plus"
-        case "iPhone15,2": return "iPhone 14 Pro"
-        case "iPhone15,3": return "iPhone 14 Pro Max"
+        case "iPhone11,2": return "iPhone XS"
+        case "iPhone11,4", "iPhone11,6": return "iPhone XS Max"
+        case "iPhone11,8": return "iPhone XR"
+        case "iPhone12,1": return "iPhone 11"
+        case "iPhone12,3": return "iPhone 11 Pro"
+        case "iPhone12,5": return "iPhone 11 Pro Max"
+        case "iPhone12,8": return "iPhone SE (2nd gen)"
+        case "iPhone13,1": return "iPhone 12 mini"
+        case "iPhone13,2": return "iPhone 12"
+        case "iPhone13,3": return "iPhone 12 Pro"
+        case "iPhone13,4": return "iPhone 12 Pro Max"
         case "iPhone14,2": return "iPhone 13 Pro"
         case "iPhone14,3": return "iPhone 13 Pro Max"
         case "iPhone14,4": return "iPhone 13 mini"
         case "iPhone14,5": return "iPhone 13"
+        case "iPhone14,6": return "iPhone SE (3rd gen)"
+        case "iPhone14,7": return "iPhone 14"
+        case "iPhone14,8": return "iPhone 14 Plus"
+        case "iPhone15,2": return "iPhone 14 Pro"
+        case "iPhone15,3": return "iPhone 14 Pro Max"
         case "iPhone15,4": return "iPhone 15"
         case "iPhone15,5": return "iPhone 15 Plus"
         case "iPhone16,1": return "iPhone 15 Pro"
@@ -81,10 +93,7 @@ final class HealthDataManager {
         case "iPhone17,2": return "iPhone 16 Pro Max"
         case "iPhone17,3": return "iPhone 16"
         case "iPhone17,4": return "iPhone 16 Plus"
-        case "iPhone13,1": return "iPhone 12 mini"
-        case "iPhone13,2": return "iPhone 12"
-        case "iPhone13,3": return "iPhone 12 Pro"
-        case "iPhone13,4": return "iPhone 12 Pro Max"
+        case "iPhone17,5": return "iPhone 16e"
         default:
             if id.hasPrefix("iPhone") { return "iPhone (\(id))" }
             if id.hasPrefix("iPad") { return "iPad (\(id))" }
@@ -108,6 +117,27 @@ final class HealthDataManager {
     func openAppleHealthApp() {
         guard let url = URL(string: "x-apple-health://") else { return }
         UIApplication.shared.open(url)
+    }
+
+    func checkAuthorizationStatusAndRefresh() async {
+        guard HKHealthStore.isHealthDataAvailable() else {
+            isAvailable = false
+            statusMessage = "Apple Health is unavailable on \(detectedDeviceName) (\(osLabel))."
+            return
+        }
+        isAvailable = true
+        do {
+            let status = try await healthStore.statusForAuthorizationRequest(toShare: [], read: readTypes)
+            if status == .unnecessary {
+                hasRequestedAuthorization = true
+                await refreshHealthMetrics()
+            } else {
+                hasRequestedAuthorization = false
+                statusMessage = "\(detectedDeviceName) (\(osLabel)) detected · Tap Connect Apple Health to grant permissions."
+            }
+        } catch {
+            await refreshHealthMetrics()
+        }
     }
 
     func requestAccessAndSync() async {
@@ -136,13 +166,15 @@ final class HealthDataManager {
         let today = calendar.startOfDay(for: .now)
         let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
         let start30d = calendar.date(byAdding: .day, value: -29, to: today) ?? today
+        let start7d = calendar.date(byAdding: .day, value: -6, to: today) ?? today
 
         async let hrvSamples = fetchQuantitySamples(identifier: .heartRateVariabilitySDNN, unit: HKUnit.secondUnit(with: .milli), since: start30d)
         async let rhrSamples = fetchQuantitySamples(identifier: .restingHeartRate, unit: HKUnit.count().unitDivided(by: .minute()), since: start30d)
         async let hrSamples = fetchQuantitySamples(identifier: .heartRate, unit: HKUnit.count().unitDivided(by: .minute()), since: yesterday)
-        async let moods = fetchStateOfMindMoods(since: calendar.date(byAdding: .day, value: -6, to: today) ?? today)
+        async let sleepMoods = fetchSleepMoods(since: start7d)
+        async let moods = fetchStateOfMindMoods(since: start7d)
 
-        let (hrvs, rhrs, hrs, fetchedMoods) = await (hrvSamples, rhrSamples, hrSamples, moods)
+        let (hrvs, rhrs, hrs, fetchedSleepMoods, fetchedMoods) = await (hrvSamples, rhrSamples, hrSamples, sleepMoods, moods)
 
         var hrvByDay: [Date: [Double]] = [:]
         for item in hrvs {
@@ -182,7 +214,10 @@ final class HealthDataManager {
 
         var calMap: [Date: Int] = [:]
         var trend: [(date: Date, ms: Double)] = []
-        var moodsMap = fetchedMoods
+        var moodsMap = fetchedSleepMoods
+        for (date, stateEmoji) in fetchedMoods {
+            moodsMap[date] = stateEmoji
+        }
 
         for offset in 0..<30 {
             if let d = calendar.date(byAdding: .day, value: offset, to: start30d) {
@@ -209,7 +244,9 @@ final class HealthDataManager {
         yesterdayStressAverage = stress(for: yesterday)
 
         if todayStressAverage == nil && yesterdayStressAverage == nil && restingHeartRateBpm == nil && moodsMap.isEmpty {
-            statusMessage = "Connected to Apple Health (\(detectedDeviceName)). No recent HRV, heart rate, or mood records yet."
+            statusMessage = hasRequestedAuthorization
+                ? "Connected to Apple Health (\(detectedDeviceName)). No recent HRV, heart rate, sleep, or mood records yet."
+                : "\(detectedDeviceName) (\(osLabel)) detected · Tap Connect Apple Health."
         } else {
             statusMessage = "Synced with Apple Health (\(detectedDeviceName))"
         }
@@ -228,6 +265,43 @@ final class HealthDataManager {
                     (date: $0.startDate, value: $0.quantity.doubleValue(for: unit))
                 } ?? []
                 continuation.resume(returning: results)
+            }
+            healthStore.execute(query)
+        }
+    }
+
+    private func fetchSleepMoods(since startDate: Date) async -> [Date: String] {
+        guard let sleepType = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) else { return [:] }
+        let predicate = HKQuery.predicateForSamples(withStart: startDate, end: .now, options: .strictStartDate)
+        let cal = Calendar.current
+        return await withCheckedContinuation { continuation in
+            let query = HKSampleQuery(sampleType: sleepType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, _ in
+                var sleepSecondsByDay: [Date: TimeInterval] = [:]
+                if let categorySamples = samples as? [HKCategorySample] {
+                    for sample in categorySamples {
+                        guard let analysis = HKCategoryValueSleepAnalysis(rawValue: sample.value) else { continue }
+                        let isAsleep = analysis == .asleepUnspecified ||
+                            analysis == .asleepCore ||
+                            analysis == .asleepDeep ||
+                            analysis == .asleepREM
+                        if isAsleep {
+                            let d = cal.startOfDay(for: sample.endDate)
+                            sleepSecondsByDay[d, default: 0] += sample.endDate.timeIntervalSince(sample.startDate)
+                        }
+                    }
+                }
+                var map: [Date: String] = [:]
+                for (day, seconds) in sleepSecondsByDay {
+                    let hours = seconds / 3600.0
+                    let emoji: String
+                    if hours >= 7.5 { emoji = "😊" }
+                    else if hours >= 6.5 { emoji = "🙂" }
+                    else if hours >= 5.5 { emoji = "😐" }
+                    else if hours >= 4.0 { emoji = "😔" }
+                    else { emoji = "😴" }
+                    map[day] = emoji
+                }
+                continuation.resume(returning: map)
             }
             healthStore.execute(query)
         }

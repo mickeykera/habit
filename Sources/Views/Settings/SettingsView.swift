@@ -114,7 +114,7 @@ struct SettingsView: View {
             loadWeeklyMoods()
         }
         .task {
-            await healthDataManager.refreshHealthMetrics()
+            await healthDataManager.checkAuthorizationStatusAndRefresh()
             mergeSyncedMoodsFromHealth()
         }
         .sheet(isPresented: $showAuthSheet) {
