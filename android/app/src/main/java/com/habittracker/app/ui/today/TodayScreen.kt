@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditNote
@@ -42,9 +43,11 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwipeRight
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -140,6 +143,11 @@ fun TodayScreen(
     var selectedTime by remember { mutableStateOf(TimeFilter.ALL) }
     var selectedGroup by remember { mutableStateOf("All") }
     var showFilterMenu by remember { mutableStateOf(false) }
+    var showSearchBar by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showFocusTimer by remember { mutableStateOf(false) }
+    var focusTimerHabit by remember { mutableStateOf<Habit?>(null) }
+    var inspectingHabit by remember { mutableStateOf<Habit?>(null) }
     var editingHabit by remember { mutableStateOf<Habit?>(null) }
     var memoPromptTarget by remember { mutableStateOf<Pair<Habit, HabitLog>?>(null) }
     var memoText by remember { mutableStateOf("") }
@@ -180,6 +188,14 @@ fun TodayScreen(
         }
         if (selectedTime != TimeFilter.ALL && habit.timeRange.lowercase() != selectedTime.key) {
             return@filter false
+        }
+        if (searchQuery.isNotBlank()) {
+            val q = searchQuery.trim().lowercase()
+            val matchesText = habit.title.lowercase().contains(q) ||
+                habit.description.lowercase().contains(q) ||
+                habit.groupName.lowercase().contains(q) ||
+                habit.tags.lowercase().contains(q)
+            if (!matchesText) return@filter false
         }
         val log = dailyLogs.find { it.habitId == habit.id }
         val met = isHabitMet(habit, log)
@@ -467,22 +483,88 @@ fun TodayScreen(
                 )
             }
 
-            // Right: Add Habit Button
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(CardSurface)
-                    .clickable { onOpenAdd() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "Add",
-                    tint = CobaltBlue,
-                    modifier = Modifier.size(18.dp)
-                )
+            // Right: Search, Focus Timer & Add Habit Buttons
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(if (showSearchBar || searchQuery.isNotBlank()) CobaltBlue.copy(alpha = 0.14f) else CardSurface)
+                        .clickable {
+                            showSearchBar = !showSearchBar
+                            if (!showSearchBar) searchQuery = ""
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Search Habits",
+                        tint = CobaltBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(CardSurface)
+                        .clickable {
+                            focusTimerHabit = null
+                            showFocusTimer = true
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Timer,
+                        contentDescription = "Focus Timer",
+                        tint = CobaltBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(CardSurface)
+                        .clickable { onOpenAdd() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Add",
+                        tint = CobaltBlue,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
             }
+        }
+
+        AnimatedVisibility(visible = showSearchBar) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search habits, groups or #tags...", fontSize = 13.sp, color = MutedText) },
+                leadingIcon = {
+                    Icon(Icons.Default.Search, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(16.dp))
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Clear",
+                            tint = MutedText,
+                            modifier = Modifier.size(16.dp).clickable { searchQuery = "" }
+                        )
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            )
         }
 
         // 7-day Horizontal Week Strip
@@ -912,6 +994,20 @@ fun TodayScreen(
                                         }
                                     }
 
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(PageGround)
+                                            .border(1.dp, Hairline, RoundedCornerShape(8.dp))
+                                            .clickable { inspectingHabit = habit }
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Icon(Icons.Default.BarChart, contentDescription = "Insights", tint = CobaltBlue, modifier = Modifier.size(11.dp))
+                                        Text("Insights", fontSize = 10.sp, color = SecondaryText)
+                                    }
+
                                     if (!log?.memo.isNullOrBlank()) {
                                         Row(
                                             modifier = Modifier
@@ -1019,6 +1115,74 @@ fun TodayScreen(
                     Text("Skip", color = MutedText)
                 }
             }
+        )
+    }
+
+    if (showFocusTimer) {
+        FocusTimerDialog(
+            habits = activeHabits,
+            initialHabit = focusTimerHabit,
+            onCompleteSession = { targetHabit, focusMinutes ->
+                scope.launch {
+                    val existing = habitDao.getLog(targetHabit.id, selectedDateString)
+                    val target = maxOf(1, targetHabit.targetValue)
+                    val newLog = HabitLog(
+                        id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                        habitId = targetHabit.id,
+                        dateString = selectedDateString,
+                        isCompleted = true,
+                        isSlip = false,
+                        isSkipped = false,
+                        progressValue = target,
+                        memo = existing?.memo?.takeIf { it.isNotBlank() } ?: "Focused ${focusMinutes}m session"
+                    )
+                    habitDao.insertOrUpdateLog(newLog)
+                    LocalJsonStore.save(context, habitDao)
+                    syncService?.let { service ->
+                        if (service.isConfigured) service.syncHabitLog(newLog)
+                    }
+                }
+            },
+            onDismiss = {
+                showFocusTimer = false
+                focusTimerHabit = null
+            }
+        )
+    }
+
+    inspectingHabit?.let { detailHabit ->
+        HabitDetailDialog(
+            habit = detailHabit,
+            logs = logsByHabit[detailHabit.id].orEmpty(),
+            selectedDate = selectedDate,
+            onSaveMemo = { noteText ->
+                scope.launch {
+                    val existing = habitDao.getLog(detailHabit.id, selectedDateString)
+                    val newLog = HabitLog(
+                        id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                        habitId = detailHabit.id,
+                        dateString = selectedDateString,
+                        isCompleted = existing?.isCompleted ?: false,
+                        isSlip = existing?.isSlip ?: false,
+                        isSkipped = existing?.isSkipped ?: false,
+                        progressValue = existing?.progressValue ?: 0,
+                        memo = noteText
+                    )
+                    habitDao.insertOrUpdateLog(newLog)
+                    LocalJsonStore.save(context, habitDao)
+                    syncService?.let { service ->
+                        if (service.isConfigured) service.syncHabitLog(newLog)
+                    }
+                }
+            },
+            onStartTimer = {
+                focusTimerHabit = detailHabit
+                showFocusTimer = true
+            },
+            onEditHabit = {
+                editingHabit = detailHabit
+            },
+            onDismiss = { inspectingHabit = null }
         )
     }
 }

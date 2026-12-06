@@ -33,6 +33,11 @@ struct TodayView: View {
     @State private var selectedTimeFilter: TodayTimeFilter = .all
     @State private var selectedGroup: String = "All"
     @State private var showFilterPopover = false
+    @State private var showSearchBar = false
+    @State private var searchQuery = ""
+    @State private var showFocusTimer = false
+    @State private var focusTimerHabit: Habit?
+    @State private var inspectingHabit: Habit?
     @State private var showAddSheet = false
     @State private var showPaywallSheet = false
     @State private var editingHabit: Habit?
@@ -65,6 +70,14 @@ struct TodayView: View {
             }
             if selectedTimeFilter != .all && habit.timeRange.lowercased() != selectedTimeFilter.key {
                 return false
+            }
+            let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !trimmedQuery.isEmpty {
+                let matches = habit.title.lowercased().contains(trimmedQuery) ||
+                    habit.habitDescription.lowercased().contains(trimmedQuery) ||
+                    habit.groupName.lowercased().contains(trimmedQuery) ||
+                    habit.tagsStorage.lowercased().contains(trimmedQuery)
+                if !matches { return false }
             }
             let met = isHabitMet(habit, log: logFor(habit: habit))
             switch selectedFilter {
@@ -198,20 +211,80 @@ struct TodayView: View {
 
                 Spacer()
 
-                // Right: Profile/Status Button
-                ZStack {
-                    Circle()
-                        .fill(Color.cardSurface)
-                        .frame(width: 36, height: 36)
+                // Right: Search, Focus Timer & Profile Button
+                HStack(spacing: 6) {
+                    Button {
+                        withAnimation(.snappySpring) {
+                            showSearchBar.toggle()
+                            if !showSearchBar { searchQuery = "" }
+                        }
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.cobaltBlue)
+                            .frame(width: 34, height: 34)
+                            .background((showSearchBar || !searchQuery.isEmpty) ? Color.cobaltBlue.opacity(0.14) : Color.cardSurface)
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(AppPillButtonStyle())
 
-                    Text(syncService.isAuthenticated ? syncService.displayName.prefix(1).uppercased() : "●")
-                        .font(.hostGrotesk(.semibold, size: 13))
-                        .foregroundStyle(Color.cobaltBlue)
+                    Button {
+                        focusTimerHabit = nil
+                        showFocusTimer = true
+                    } label: {
+                        Image(systemName: "timer")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.cobaltBlue)
+                            .frame(width: 34, height: 34)
+                            .background(Color.cardSurface)
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(AppPillButtonStyle())
+
+                    ZStack {
+                        Circle()
+                            .fill(Color.cardSurface)
+                            .frame(width: 34, height: 34)
+
+                        Text(syncService.isAuthenticated ? syncService.displayName.prefix(1).uppercased() : "●")
+                            .font(.hostGrotesk(.semibold, size: 13))
+                            .foregroundStyle(Color.cobaltBlue)
+                    }
                 }
             }
             .padding(.horizontal, 16)
             .padding(.top, 14)
             .padding(.bottom, 8)
+
+            if showSearchBar {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.cobaltBlue)
+
+                    TextField("Search habits, groups or #tags...", text: $searchQuery)
+                        .font(.hostGrotesk(.regular, size: 13))
+                        .foregroundStyle(Color.primaryText)
+
+                    if !searchQuery.isEmpty {
+                        Button {
+                            searchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 14))
+                                .foregroundStyle(Color.mutedText)
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.cardSurface)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.hairline, lineWidth: 1))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
 
             // 7-day Horizontal Week Strip
             WeekStripView(selectedDate: $selectedDate)
@@ -315,6 +388,13 @@ struct TodayView: View {
                                 onSkip: habit.type == .build ? {
                                     toggleSkip(for: habit)
                                 } : nil,
+                                onInspect: {
+                                    inspectingHabit = habit
+                                },
+                                onStartTimer: habit.type == .build ? {
+                                    focusTimerHabit = habit
+                                    showFocusTimer = true
+                                } : nil,
                                 onEdit: {
                                     editingHabit = habit
                                 }
@@ -342,6 +422,30 @@ struct TodayView: View {
         .sheet(isPresented: $showPaywallSheet) {
             SubscriptionPaywallSheet()
         }
+        .sheet(isPresented: $showFocusTimer) {
+            FocusTimerSheet(
+                habits: habits,
+                initialHabit: focusTimerHabit
+            ) { targetHabit, focusMinutes in
+                completeFocusSession(for: targetHabit, minutes: focusMinutes)
+            }
+        }
+        .sheet(item: $inspectingHabit) { detailHabit in
+            HabitDetailSheet(
+                habit: detailHabit,
+                selectedDate: selectedDate,
+                onSaveMemo: { noteText in
+                    saveNote(for: detailHabit, memo: noteText)
+                },
+                onStartTimer: {
+                    focusTimerHabit = detailHabit
+                    showFocusTimer = true
+                },
+                onEditHabit: {
+                    editingHabit = detailHabit
+                }
+            )
+        }
         .alert("Memo · \(memoPromptHabitTitle)", isPresented: $showMemoAlert) {
             TextField("Note after completion (optional)", text: $memoDraft)
             Button("Save Note") {
@@ -361,6 +465,59 @@ struct TodayView: View {
         let startOfDay = Calendar.current.startOfDay(for: selectedDate)
         return habit.logs.first {
             Calendar.current.isDate($0.date, inSameDayAs: startOfDay)
+        }
+    }
+
+    private func completeFocusSession(for habit: Habit, minutes: Int) {
+        let existing = logFor(habit: habit)
+        let target = max(1, habit.targetValue)
+        if let existing {
+            existing.isCompleted = true
+            existing.isSlip = false
+            existing.isSkipped = false
+            existing.progressValue = target
+            if existing.memo.isEmpty {
+                existing.memo = "Focused \(minutes)m session"
+            }
+        } else {
+            let newLog = HabitLog(
+                date: selectedDate,
+                isCompleted: true,
+                isSlip: false,
+                isSkipped: false,
+                progressValue: target,
+                memo: "Focused \(minutes)m session",
+                habit: habit
+            )
+            modelContext.insert(newLog)
+        }
+        try? modelContext.save()
+        LocalJSONStore.save(modelContext: modelContext)
+        autoSyncDailyStats()
+        if let updated = logFor(habit: habit), syncService.isConfigured {
+            syncLogToCloud(updated, habitID: habit.id)
+        }
+    }
+
+    private func saveNote(for habit: Habit, memo: String) {
+        if let existing = logFor(habit: habit) {
+            existing.memo = memo
+        } else {
+            let newLog = HabitLog(
+                date: selectedDate,
+                isCompleted: false,
+                isSlip: false,
+                isSkipped: false,
+                progressValue: 0,
+                memo: memo,
+                habit: habit
+            )
+            modelContext.insert(newLog)
+        }
+        try? modelContext.save()
+        LocalJSONStore.save(modelContext: modelContext)
+        if let updated = logFor(habit: habit), syncService.isConfigured {
+            syncLogToCloud(updated, habitID: habit.id)
         }
     }
 

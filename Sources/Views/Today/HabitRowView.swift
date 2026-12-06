@@ -9,6 +9,8 @@ struct HabitRowView: View {
     let onToggle: () -> Void
     var onSlip: (() -> Void)?
     var onSkip: (() -> Void)?
+    var onInspect: (() -> Void)? = nil
+    var onStartTimer: (() -> Void)? = nil
     var onEdit: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -217,6 +219,25 @@ struct HabitRowView: View {
                                 .background(Color.pageGround)
                                 .clipShape(Capsule())
                             }
+                            if let onInspect {
+                                Button {
+                                    onInspect()
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "chart.bar")
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(Color.cobaltBlue)
+                                        Text("Insights")
+                                            .font(.hostGrotesk(.medium, size: 10))
+                                            .foregroundStyle(Color.secondaryText)
+                                    }
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2.5)
+                                    .background(Color.pageGround)
+                                    .clipShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
 
@@ -288,6 +309,20 @@ struct HabitRowView: View {
             }
         }
         .contextMenu {
+            if let onInspect {
+                Button {
+                    onInspect()
+                } label: {
+                    Label("Habit Insights & Notes", systemImage: "chart.bar")
+                }
+            }
+            if let onStartTimer, habit.type == .build {
+                Button {
+                    onStartTimer()
+                } label: {
+                    Label("Focus Timer", systemImage: "timer")
+                }
+            }
             if let onSkip, habit.type == .build {
                 Button {
                     onSkip()

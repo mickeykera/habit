@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -380,6 +381,12 @@ fun ReportScreen(
                         logsByHabit = logsByHabit,
                         isSubscribed = isSubscribed,
                         onOpenPaywall = onOpenPaywall
+                    )
+
+                    MilestonesAndStrengthSection(
+                        habits = habits,
+                        allLogs = allLogs,
+                        logsByHabit = logsByHabit
                     )
                 }
 
@@ -1007,6 +1014,117 @@ private fun YearlyHeatmapCard(
                                         ReportCellState.MISSED, ReportCellState.NOT_SCHEDULED -> PageGround
                                     }
                                 )
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MilestonesAndStrengthSection(
+    habits: List<Habit>,
+    allLogs: List<HabitLog>,
+    logsByHabit: Map<String, List<HabitLog>>
+) {
+    val today = remember { LocalDate.now() }
+    val milestones = remember(habits, allLogs) {
+        StreakCalculator.computeMilestones(habits, allLogs, today)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(CardSurface)
+            .border(1.dp, Hairline, RoundedCornerShape(12.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(16.dp))
+            Text("Habit Strength & Milestones", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText)
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            milestones.forEach { badge ->
+                Column(
+                    modifier = Modifier
+                        .width(122.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (badge.isUnlocked) CobaltBlue.copy(alpha = 0.10f) else PageGround)
+                        .border(
+                            1.dp,
+                            if (badge.isUnlocked) CobaltBlue.copy(alpha = 0.35f) else Hairline,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = if (badge.isUnlocked) "★ ${badge.title}" else badge.title,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (badge.isUnlocked) CobaltBlue else MutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = badge.subtitle,
+                        fontSize = 10.sp,
+                        color = SecondaryText,
+                        maxLines = 2
+                    )
+                }
+            }
+        }
+
+        if (habits.isNotEmpty()) {
+            HairlineDivider()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                habits.forEach { habit ->
+                    val strength = StreakCalculator.calculateStrength(habit, today, logsByHabit[habit.id].orEmpty())
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = habit.title,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = PrimaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.width(110.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(7.dp)
+                                .clip(CircleShape)
+                                .background(PageGround)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth((strength / 100f).coerceIn(0.02f, 1f))
+                                    .height(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (strength >= 70) CobaltBlue else CobaltBlue.copy(alpha = 0.55f))
+                            )
+                        }
+                        Text(
+                            text = "$strength%",
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CobaltBlue
                         )
                     }
                 }

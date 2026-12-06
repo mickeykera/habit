@@ -218,6 +218,7 @@ struct ReportView: View {
                     kpiFooterCell(title: "Best Streak", value: "\(stats.bestStreak)d")
                 }
                 habitReportsCard(dates: weekDates)
+                milestonesAndStrengthCard
             }
         }
     }
@@ -873,6 +874,83 @@ struct ReportView: View {
 
         let rate = totalSched > 0 ? Double(totalDone) / Double(totalSched) : 0
         return YearlyStats(rate: rate, totalDone: totalDone, grid: grid)
+    }
+
+    private var milestonesAndStrengthCard: some View {
+        let milestones = StreakCalculator.computeMilestones(habits: habits, asOf: .now)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "trophy.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.cobaltBlue)
+                Text("Habit Strength & Milestones")
+                    .font(.hostGrotesk(.semibold, size: 14))
+                    .foregroundStyle(Color.primaryText)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(milestones) { badge in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(badge.isUnlocked ? "★ \(badge.title)" : badge.title)
+                                .font(.hostGrotesk(.semibold, size: 12))
+                                .foregroundStyle(badge.isUnlocked ? Color.cobaltBlue : Color.mutedText)
+                                .lineLimit(1)
+
+                            Text(badge.subtitle)
+                                .font(.hostGrotesk(.regular, size: 10))
+                                .foregroundStyle(Color.secondaryText)
+                                .lineLimit(2)
+                        }
+                        .frame(width: 118, alignment: .leading)
+                        .padding(10)
+                        .background(badge.isUnlocked ? Color.cobaltBlue.opacity(0.10) : Color.pageGround)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(badge.isUnlocked ? Color.cobaltBlue.opacity(0.35) : Color.hairline, lineWidth: 1)
+                        )
+                    }
+                }
+            }
+
+            if !habits.isEmpty {
+                Divider()
+                VStack(spacing: 8) {
+                    ForEach(habits) { habit in
+                        let strength = StreakCalculator.strengthPercentage(for: habit, asOf: .now, logs: habit.logs)
+                        HStack(spacing: 10) {
+                            Text(habit.title)
+                                .font(.hostGrotesk(.medium, size: 12))
+                                .foregroundStyle(Color.primaryText)
+                                .lineLimit(1)
+                                .frame(width: 110, alignment: .leading)
+
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule()
+                                        .fill(Color.pageGround)
+                                    Capsule()
+                                        .fill(strength >= 70 ? Color.cobaltBlue : Color.cobaltBlue.opacity(0.55))
+                                        .frame(width: max(4, geo.size.width * CGFloat(strength) / 100.0))
+                                }
+                            }
+                            .frame(height: 7)
+
+                            Text("\(strength)%")
+                                .font(.hostGrotesk(.semibold, size: 11))
+                                .monospacedDigit()
+                                .foregroundStyle(Color.cobaltBlue)
+                                .frame(width: 36, alignment: .trailing)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(Color.cardSurface)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.hairline, lineWidth: 1))
     }
 }
 
