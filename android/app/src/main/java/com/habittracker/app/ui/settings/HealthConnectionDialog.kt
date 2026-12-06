@@ -181,7 +181,7 @@ fun HealthConnectionDialog(
                         contentColor = Color.White
                     )
                 ) {
-                    Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.OpenInNew, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.size(6.dp))
                     Text(
                         text = if (profile.isProviderInstalled) {
@@ -190,7 +190,8 @@ fun HealthConnectionDialog(
                             "Install ${profile.provider.displayName}"
                         },
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp
+                        fontSize = 13.sp,
+                        color = Color.White
                     )
                 }
             }
@@ -280,7 +281,7 @@ fun HealthConnectionDialog(
                         contentColor = Color.White
                     )
                 ) {
-                    Text("Save & Link", fontWeight = FontWeight.SemiBold)
+                    Text("Save & Link", fontWeight = FontWeight.SemiBold, color = Color.White)
                 }
             }
         }
