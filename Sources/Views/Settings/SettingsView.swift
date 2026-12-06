@@ -170,7 +170,7 @@ struct SettingsView: View {
                         .font(.hostGrotesk(.semibold, size: 15))
                         .foregroundStyle(Color.primaryText)
 
-                    Text(healthDataManager.hasRequestedAuthorization ? "Apple Health linked · Tap day to log" : "Sync moods from Apple Health or tap day")
+                    Text(healthDataManager.hasRequestedAuthorization ? "\(healthDataManager.providerName) linked · Tap day to log" : "Sync moods via \(healthDataManager.providerName) or tap day")
                         .font(.hostGrotesk(.regular, size: 11))
                         .foregroundStyle(Color.mutedText)
                 }
@@ -186,7 +186,7 @@ struct SettingsView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "heart.fill")
                             .font(.system(size: 11))
-                        Text(healthDataManager.isSyncing ? "Syncing..." : (healthDataManager.hasRequestedAuthorization ? "Sync Health" : "Connect Health"))
+                        Text(healthDataManager.isSyncing ? "Syncing..." : (healthDataManager.hasRequestedAuthorization ? "Sync Health" : "Connect \(healthDataManager.providerName)"))
                             .font(.hostGrotesk(.semibold, size: 11))
                     }
                     .foregroundStyle(Color.cobaltLabel)
@@ -302,7 +302,7 @@ struct SettingsView: View {
 
                 Spacer()
 
-                Button(healthDataManager.hasRequestedAuthorization ? "Health Linked" : "Grant Access") {
+                Button(healthDataManager.hasRequestedAuthorization ? "\(healthDataManager.providerName) Linked" : "Connect \(healthDataManager.providerName)") {
                     Task {
                         await healthDataManager.requestAccessAndSync()
                         mergeSyncedMoodsFromHealth()
@@ -310,6 +310,22 @@ struct SettingsView: View {
                 }
                 .font(.hostGrotesk(.semibold, size: 11))
                 .foregroundStyle(Color.cobaltBlue)
+            }
+
+            HStack {
+                Text(healthDataManager.deviceAndProviderSummary)
+                    .font(.hostGrotesk(.medium, size: 11))
+                    .foregroundStyle(Color.secondaryText)
+
+                Spacer()
+
+                if healthDataManager.isAvailable {
+                    Button("Open Apple Health") {
+                        healthDataManager.openAppleHealthApp()
+                    }
+                    .font(.hostGrotesk(.semibold, size: 11))
+                    .foregroundStyle(Color.cobaltBlue)
+                }
             }
 
             Text(healthDataManager.statusMessage)
