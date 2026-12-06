@@ -11,6 +11,13 @@
 
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
+        <package android:name="com.huawei.health" />
+        <package android:name="com.huawei.appmarket" />
+        <package android:name="com.sec.android.app.shealth" />
+        <package android:name="com.mi.health" />
+        <package android:name="com.xiaomi.hm.health" />
+        <package android:name="com.google.android.apps.fitness" />
+        <package android:name="com.android.vending" />
     </queries>
 
     <application

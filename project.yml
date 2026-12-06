@@ -30,6 +30,7 @@ targets:
       - path: Sources
         excludes:
           - Info.plist
+          - HabitTracker.entitlements
           - Widget
       - path: Resources
     settings:
@@ -38,6 +39,7 @@ targets:
         MARKETING_VERSION: "1.1"
         CURRENT_PROJECT_VERSION: "2"
         INFOPLIST_FILE: Sources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Sources/HabitTracker.entitlements
         GENERATE_INFOPLIST_FILE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_CFBundleDisplayName: HabitTracker

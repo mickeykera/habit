@@ -161,6 +161,7 @@ fun SettingsScreen(
     var showDailyQuotesDialog by remember { mutableStateOf(false) }
     var showWallpaperDialog by remember { mutableStateOf(false) }
     var showSafeLockDialog by remember { mutableStateOf(false) }
+    var showHealthConnectDialog by remember { mutableStateOf(false) }
 
     val prefs = remember { context.getSharedPreferences("habit_tracker_prefs", Context.MODE_PRIVATE) }
     var hapticsEnabled by remember { mutableStateOf(prefs.getBoolean("haptics_enabled", true)) }
@@ -222,24 +223,20 @@ fun SettingsScreen(
 
     fun requestOrSyncHealth() {
         scope.launch {
-            if (!HealthDataManager.isAvailable(context)) {
-                healthSnapshot = HealthMetricsSnapshot(
-                    isAvailable = false,
-                    hasPermission = false,
-                    statusMessage = "Health Connect is not installed or unavailable on this device."
-                )
-                Toast.makeText(context, "Health Connect not available on this device.", Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-            val alreadyGranted = HealthDataManager.hasPermissions(context)
-            if (!alreadyGranted) {
-                try {
-                    healthPermissionLauncher.launch(HealthDataManager.permissions)
-                } catch (_: Throwable) {
-                    Toast.makeText(context, "Unable to open Health Connect permissions.", Toast.LENGTH_SHORT).show()
+            val profile = HealthDataManager.detectDeviceProfile(context)
+            if (profile.supportsDirectHealthConnect) {
+                val alreadyGranted = HealthDataManager.hasPermissions(context)
+                if (!alreadyGranted) {
+                    try {
+                        healthPermissionLauncher.launch(HealthDataManager.permissions)
+                    } catch (_: Throwable) {
+                        Toast.makeText(context, "Unable to open Health Connect permissions.", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    refreshHealthData()
                 }
             } else {
-                refreshHealthData()
+                showHealthConnectDialog = true
             }
         }
     }
@@ -329,10 +326,11 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val providerLabel = healthSnapshot.deviceProfile?.provider?.displayName ?: "Health"
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Moods", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText)
                         Text(
-                            text = if (healthSnapshot.hasPermission) "Health Connect synced · Tap day to log" else "Sync moods from Health or tap day",
+                            text = if (healthSnapshot.hasPermission) "$providerLabel synced · Tap day to log" else "Sync moods via $providerLabel or tap day",
                             fontSize = 11.sp,
                             color = MutedText
                         )
@@ -349,8 +347,8 @@ fun SettingsScreen(
                             Text(
                                 text = when {
                                     isHealthSyncing -> "Syncing..."
-                                    healthSnapshot.hasPermission -> "Sync Health"
-                                    else -> "Connect Health"
+                                    healthSnapshot.hasPermission -> "Sync $providerLabel"
+                                    else -> "Connect $providerLabel"
                                 },
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -496,8 +494,9 @@ fun SettingsScreen(
                         Text("Stress Meter", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText)
                         StressPulseGraphic()
                     }
+                    val providerLabel = healthSnapshot.deviceProfile?.provider?.displayName ?: "Health"
                     Text(
-                        text = if (healthSnapshot.hasPermission) "Health Linked" else "Grant Health Access",
+                        text = if (healthSnapshot.hasPermission) "$providerLabel Linked" else "Connect $providerLabel",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = CobaltBlue,
@@ -506,6 +505,14 @@ fun SettingsScreen(
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))
+                healthSnapshot.deviceProfile?.let { prof ->
+                    Text(
+                        text = "Detected: ${prof.deviceDisplayName} (${prof.osLabel}) · ${prof.provider.displayName}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SecondaryText
+                    )
+                }
                 Text(healthSnapshot.statusMessage, fontSize = 11.sp, color = MutedText)
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -590,7 +597,8 @@ fun SettingsScreen(
                             Text("HRV Chart (ms)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText)
                             val hrvPts = healthSnapshot.hrvTrendPoints
                             if (hrvPts.isEmpty()) {
-                                Text("No HRV samples recorded in Health Connect yet.", fontSize = 11.sp, color = MutedText)
+                                val providerLabel = healthSnapshot.deviceProfile?.provider?.displayName ?: "Health"
+                                Text("No HRV samples recorded in $providerLabel yet.", fontSize = 11.sp, color = MutedText)
                             } else {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1660,6 +1668,22 @@ fun SettingsScreen(
                     }
                 }
             }
+        )
+    }
+
+    if (showHealthConnectDialog) {
+        val profile = healthSnapshot.deviceProfile ?: HealthDataManager.detectDeviceProfile(context)
+        HealthConnectionDialog(
+            context = context,
+            profile = profile,
+            initialRestingHr = healthSnapshot.restingHeartRateBpm,
+            initialStressScore = healthSnapshot.todayStressAverage,
+            onLinkedAndSynced = {
+                scope.launch {
+                    refreshHealthData()
+                }
+            },
+            onDismiss = { showHealthConnectDialog = false }
         )
     }
 

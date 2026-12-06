@@ -1,13 +1,17 @@
 import Foundation
 import HealthKit
 import Observation
+import UIKit
 
 @MainActor
 @Observable
 final class HealthDataManager {
-    var isAvailable: Bool = HKHealthStore.isHealthDataAvailable()
+    let detectedDeviceName: String
+    let osLabel: String
+    let providerName: String
+    var isAvailable: Bool
     var hasRequestedAuthorization: Bool = false
-    var statusMessage: String = "Connect Apple Health to sync moods & stress metrics."
+    var statusMessage: String
     var todayStressAverage: Int? = nil
     var yesterdayStressAverage: Int? = nil
     var restingHeartRateBpm: Int? = nil
@@ -17,6 +21,76 @@ final class HealthDataManager {
     var isSyncing: Bool = false
 
     private let healthStore = HKHealthStore()
+
+    init() {
+        let deviceName = Self.detectDeviceDisplayName()
+        let systemVersion = UIDevice.current.systemVersion
+        let osText = "iOS \(systemVersion)"
+        let available = HKHealthStore.isHealthDataAvailable()
+
+        self.detectedDeviceName = deviceName
+        self.osLabel = osText
+        self.isAvailable = available
+        self.providerName = available ? "Apple Health" : "Health Unavailable"
+        if available {
+            self.statusMessage = "\(deviceName) (\(osText)) detected · Connect Apple Health to sync moods & stress metrics."
+        } else {
+            self.statusMessage = "Apple Health is unavailable on \(deviceName) (\(osText))."
+        }
+    }
+
+    var deviceAndProviderSummary: String {
+        "Detected: \(detectedDeviceName) (\(osLabel)) · \(providerName)"
+    }
+
+    private static func hardwareIdentifier() -> String {
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        return withUnsafePointer(to: &systemInfo.machine) {
+            $0.withMemoryRebound(to: CChar.self, capacity: 1) {
+                String(cString: $0)
+            }
+        }
+    }
+
+    private static func detectDeviceDisplayName() -> String {
+        let rawId = hardwareIdentifier()
+        #if targetEnvironment(simulator)
+        if let simModel = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] {
+            return mapAppleIdentifier(simModel) + " (Simulator)"
+        }
+        #endif
+        return mapAppleIdentifier(rawId)
+    }
+
+    private static func mapAppleIdentifier(_ id: String) -> String {
+        switch id {
+        case "iPhone14,7": return "iPhone 14"
+        case "iPhone14,8": return "iPhone 14 Plus"
+        case "iPhone15,2": return "iPhone 14 Pro"
+        case "iPhone15,3": return "iPhone 14 Pro Max"
+        case "iPhone14,2": return "iPhone 13 Pro"
+        case "iPhone14,3": return "iPhone 13 Pro Max"
+        case "iPhone14,4": return "iPhone 13 mini"
+        case "iPhone14,5": return "iPhone 13"
+        case "iPhone15,4": return "iPhone 15"
+        case "iPhone15,5": return "iPhone 15 Plus"
+        case "iPhone16,1": return "iPhone 15 Pro"
+        case "iPhone16,2": return "iPhone 15 Pro Max"
+        case "iPhone17,1": return "iPhone 16 Pro"
+        case "iPhone17,2": return "iPhone 16 Pro Max"
+        case "iPhone17,3": return "iPhone 16"
+        case "iPhone17,4": return "iPhone 16 Plus"
+        case "iPhone13,1": return "iPhone 12 mini"
+        case "iPhone13,2": return "iPhone 12"
+        case "iPhone13,3": return "iPhone 12 Pro"
+        case "iPhone13,4": return "iPhone 12 Pro Max"
+        default:
+            if id.hasPrefix("iPhone") { return "iPhone (\(id))" }
+            if id.hasPrefix("iPad") { return "iPad (\(id))" }
+            return UIDevice.current.model
+        }
+    }
 
     private var readTypes: Set<HKObjectType> {
         var types: Set<HKObjectType> = []
@@ -31,13 +105,19 @@ final class HealthDataManager {
         return types
     }
 
+    func openAppleHealthApp() {
+        guard let url = URL(string: "x-apple-health://") else { return }
+        UIApplication.shared.open(url)
+    }
+
     func requestAccessAndSync() async {
         guard HKHealthStore.isHealthDataAvailable() else {
             isAvailable = false
-            statusMessage = "Apple Health is unavailable on this device."
+            statusMessage = "Apple Health is unavailable on \(detectedDeviceName) (\(osLabel))."
             return
         }
 
+        isAvailable = true
         isSyncing = true
         defer { isSyncing = false }
 
@@ -46,7 +126,7 @@ final class HealthDataManager {
             hasRequestedAuthorization = true
             await refreshHealthMetrics()
         } catch {
-            statusMessage = "Health permission denied or unavailable: \(error.localizedDescription)"
+            statusMessage = "Apple Health permission denied or unavailable on \(detectedDeviceName): \(error.localizedDescription)"
         }
     }
 
@@ -129,9 +209,9 @@ final class HealthDataManager {
         yesterdayStressAverage = stress(for: yesterday)
 
         if todayStressAverage == nil && yesterdayStressAverage == nil && restingHeartRateBpm == nil && moodsMap.isEmpty {
-            statusMessage = "Connected to Apple Health. No recent HRV, heart rate, or mood records yet."
+            statusMessage = "Connected to Apple Health (\(detectedDeviceName)). No recent HRV, heart rate, or mood records yet."
         } else {
-            statusMessage = "Synced with Apple Health"
+            statusMessage = "Synced with Apple Health (\(detectedDeviceName))"
         }
     }
 
