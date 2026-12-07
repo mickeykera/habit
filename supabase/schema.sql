@@ -385,6 +385,11 @@ CREATE POLICY "daily_stats_select" ON daily_stats
         )
     );
 
+-- Users can delete their own stats (e.g. cloud reset)
+DROP POLICY IF EXISTS "daily_stats_delete" ON daily_stats;
+CREATE POLICY "daily_stats_delete" ON daily_stats
+    FOR DELETE USING (auth.uid() = user_id);
+
 CREATE INDEX IF NOT EXISTS idx_daily_stats_user_date ON daily_stats(user_id, date);
 
 -- ============================================================
@@ -535,11 +540,13 @@ CREATE POLICY "user_preferences_delete" ON user_preferences
 -- SCHEMA & ROLE GRANTS (prevent "permission denied for table profiles")
 -- ============================================================
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated, service_role;
 REVOKE ALL ON TABLE profiles FROM anon;
 GRANT SELECT, INSERT, UPDATE ON TABLE profiles TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE pro_grants TO authenticated;
 GRANT SELECT, INSERT, DELETE ON TABLE friend_connections TO authenticated;
-GRANT SELECT, INSERT, UPDATE ON TABLE daily_stats TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE daily_stats TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE habits TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE habit_logs TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE daily_moods TO authenticated;
