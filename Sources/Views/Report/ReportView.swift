@@ -12,6 +12,8 @@ enum ReportTimeScope: String, CaseIterable, Identifiable {
 struct ReportView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(SubscriptionManager.self) private var subscriptionManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var reportScopeNamespace
     @Query(filter: #Predicate<Habit> { !$0.isArchived },
            sort: \Habit.sortOrder)
     private var habits: [Habit]
@@ -85,12 +87,12 @@ struct ReportView: View {
 
     // MARK: - Top Pill Segmented Switcher
     private var topSegmentedSwitcher: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             ForEach(ReportTimeScope.allCases) { scope in
                 let isSelected = selectedScope == scope
                 let label = (scope == .yearly && !subscriptionManager.isSubscribed) ? "Yearly · Pro" : scope.rawValue
                 Button {
-                    withAnimation(.snappySpring) {
+                    withAnimation(reduceMotion ? .none : .snappySpring) {
                         selectedScope = scope
                     }
                 } label: {
@@ -99,12 +101,20 @@ struct ReportView: View {
                         .foregroundStyle(isSelected ? Color.cobaltLabel : Color.primaryText)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
-                        .background(isSelected ? Color.cobaltBlue : Color.cardSurface)
-                        .clipShape(Capsule())
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(Color.cobaltBlue)
+                                    .matchedGeometryEffect(id: "reportScopePill", in: reportScopeNamespace)
+                            }
+                        }
                 }
                 .buttonStyle(AppPillButtonStyle())
             }
         }
+        .padding(4)
+        .background(Color.cardSurface)
+        .clipShape(Capsule())
     }
 
     // MARK: - Hero Summary Card
@@ -120,6 +130,7 @@ struct ReportView: View {
                     Text("\(percent)%")
                         .font(.hostGrotesk(.bold, size: 30))
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                         .foregroundStyle(Color.primaryText)
 
                     Text(subtitle)

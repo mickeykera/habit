@@ -5,6 +5,8 @@ struct FriendsView: View {
     var isActive: Bool = true
     @Environment(SupabaseSyncService.self) private var syncService
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var timeframeNamespace
     @Query(filter: #Predicate<Habit> { !$0.isArchived },
            sort: \Habit.sortOrder)
     private var habits: [Habit]
@@ -22,15 +24,8 @@ struct FriendsView: View {
         VStack(spacing: 0) {
             // Top Bar
             HStack {
-                // Balance spacing
-                Circle()
-                    .fill(Color.clear)
-                    .frame(width: 36, height: 36)
-
-                Spacer()
-
                 Text("Friends")
-                    .font(.hostGrotesk(.medium, size: 22))
+                    .font(.hostGrotesk(.semibold, size: 26))
                     .foregroundStyle(Color.primaryText)
 
                 Spacer()
@@ -42,18 +37,18 @@ struct FriendsView: View {
                     ZStack {
                         Circle()
                             .fill(Color.cardSurface)
-                            .frame(width: 36, height: 36)
+                            .frame(width: 32, height: 32)
 
                         Image(systemName: "plus")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(Color.cobaltBlue)
                     }
                 }
                 .buttonStyle(AppPillButtonStyle())
             }
             .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 8)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
 
             ScrollView {
                 VStack(spacing: 20) {
@@ -184,25 +179,33 @@ struct FriendsView: View {
 
     // MARK: - Timeframe Picker (Pills)
     private var timeframePicker: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             ForEach(Timeframe.allCases, id: \.self) { tf in
                 let isSelected = timeframe == tf
                 Button {
-                    withAnimation(.snappySpring) {
+                    withAnimation(reduceMotion ? .none : .snappySpring) {
                         timeframe = tf
                     }
                 } label: {
                     Text(tf.displayName)
-                        .font(.hostGrotesk(.medium, size: 13))
+                        .font(.hostGrotesk(isSelected ? .semibold : .medium, size: 13))
                         .foregroundStyle(isSelected ? Color.cobaltLabel : Color.primaryText)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
-                        .background(isSelected ? Color.cobaltBlue : Color.cardSurface)
-                        .clipShape(Capsule())
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(Color.cobaltBlue)
+                                    .matchedGeometryEffect(id: "friendsTimeframePill", in: timeframeNamespace)
+                            }
+                        }
                 }
                 .buttonStyle(AppPillButtonStyle())
             }
         }
+        .padding(4)
+        .background(Color.cardSurface)
+        .clipShape(Capsule())
     }
 
     // MARK: - Leaderboard Section

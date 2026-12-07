@@ -84,89 +84,67 @@ struct CalendarView: View {
 
     // MARK: - Top Bar
     private var topBar: some View {
-        HStack {
-            // Left: Filter Icon
-            Menu {
-                ForEach(CalendarFilterScope.allCases) { scope in
-                    Button {
-                        withAnimation(.snappySpring) {
-                            scopeFilter = scope
-                            selectedHabitId = nil
-                        }
-                    } label: {
-                        HStack {
-                            Text(scope.rawValue)
-                            if scopeFilter == scope && selectedHabitId == nil {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(Color.cardSurface)
-                        .frame(width: 36, height: 36)
-
-                    Image(systemName: "line.3.horizontal.decrease")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Color.primaryText)
-                }
-            }
+        HStack(alignment: .center) {
+            Text("Calendar")
+                .font(.hostGrotesk(.semibold, size: 26))
+                .foregroundStyle(Color.primaryText)
 
             Spacer()
 
-            // Center: Overall ⌄ Pill Selector
-            Menu {
-                ForEach(CalendarFilterScope.allCases) { scope in
-                    Button {
-                        withAnimation(.snappySpring) {
-                            scopeFilter = scope
-                            selectedHabitId = nil
-                        }
-                    } label: {
-                        HStack {
-                            Text(scope.rawValue)
-                            if scopeFilter == scope && selectedHabitId == nil {
-                                Image(systemName: "checkmark")
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(CalendarFilterScope.allCases) { scope in
+                        Button {
+                            withAnimation(.snappySpring) {
+                                scopeFilter = scope
+                                selectedHabitId = nil
+                            }
+                        } label: {
+                            HStack {
+                                Text(scope.rawValue)
+                                if scopeFilter == scope && selectedHabitId == nil {
+                                    Image(systemName: "checkmark")
+                                }
                             }
                         }
                     }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(selectedHabitId != nil ? (habits.first(where: { $0.id == selectedHabitId })?.title ?? "Habit") : scopeFilter.rawValue)
-                        .font(.hostGrotesk(.medium, size: 14))
-                        .foregroundStyle(Color.primaryText)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "line.3.horizontal.decrease")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.cobaltBlue)
 
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color.mutedText)
+                        Text(selectedHabitId != nil ? (habits.first(where: { $0.id == selectedHabitId })?.title ?? "Habit") : scopeFilter.rawValue)
+                            .font(.hostGrotesk(.medium, size: 12))
+                            .foregroundStyle(Color.primaryText)
+                            .lineLimit(1)
+
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Color.mutedText)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.cardSurface)
+                    .clipShape(Capsule())
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(Color.cardSurface)
-                .clipShape(Capsule())
+                .buttonStyle(AppPillButtonStyle())
+
+                Button {
+                    showAddHabitSheet = true
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(Color.cardSurface)
+                            .frame(width: 32, height: 32)
+
+                        Image(systemName: "plus")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Color.cobaltBlue)
+                    }
+                }
+                .buttonStyle(AppPillButtonStyle())
             }
-            .buttonStyle(AppPillButtonStyle())
-
-            Spacer()
-
-            // Right: + Pill Button
-            Button {
-                showAddHabitSheet = true
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(Color.cardSurface)
-                        .frame(width: 36, height: 36)
-
-                    Image(systemName: "plus")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color.cobaltBlue)
-                }
-            }
-            .buttonStyle(AppPillButtonStyle())
         }
     }
 
@@ -324,6 +302,7 @@ struct CalendarView: View {
                         Text("\(Int(round((isShowingOverallRate ? stats.overallRate : stats.monthlyRate) * 100)))%")
                             .font(.hostGrotesk(.bold, size: 24))
                             .monospacedDigit()
+                            .contentTransition(.numericText())
                             .foregroundStyle(Color.cobaltBlue)
 
                         Text(isShowingOverallRate ? "Overall Rate" : "Monthly Rate")
