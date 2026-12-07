@@ -510,6 +510,20 @@ CREATE POLICY "user_preferences_delete" ON user_preferences
     FOR DELETE USING (auth.uid() = user_id);
 
 -- ============================================================
+-- SCHEMA & ROLE GRANTS (prevent "permission denied for table profiles")
+-- ============================================================
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT SELECT ON TABLE profiles TO anon, authenticated;
+GRANT INSERT, UPDATE ON TABLE profiles TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE pro_grants TO authenticated;
+GRANT SELECT, INSERT, DELETE ON TABLE friend_connections TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE daily_stats TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE habits TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE habit_logs TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE daily_moods TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE user_preferences TO authenticated;
+
+-- ============================================================
 -- EMAIL AUTHENTICATION
 -- ============================================================
 -- NOTE: Cloud sync runs automatically once a user signs up or signs in

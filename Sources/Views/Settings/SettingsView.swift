@@ -37,6 +37,7 @@ struct SettingsView: View {
     @State private var showDailyQuotesSheet = false
     @State private var showWallpapersSheet = false
     @State private var showSafeLockSheet = false
+    @State private var showHealthConnectSheet = false
     @State private var editingHabit: Habit?
 
     @State private var quoteItem: DailyQuote? = nil
@@ -144,6 +145,11 @@ struct SettingsView: View {
         .sheet(isPresented: $showAdminGrantsSheet) {
             AdminProGrantsSheet()
         }
+        .sheet(isPresented: $showHealthConnectSheet) {
+            HealthConnectionSheet {
+                mergeSyncedMoodsFromHealth()
+            }
+        }
         .alert("Reset All Data", isPresented: $showResetConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("Delete Everything", role: .destructive) {
@@ -179,8 +185,11 @@ struct SettingsView: View {
 
                 Button {
                     Task {
-                        await healthDataManager.requestAccessAndSync()
+                        let ok = await healthDataManager.requestAccessAndSync()
                         mergeSyncedMoodsFromHealth()
+                        if !ok {
+                            showHealthConnectSheet = true
+                        }
                     }
                 } label: {
                     HStack(spacing: 4) {
@@ -304,8 +313,11 @@ struct SettingsView: View {
 
                 Button(healthDataManager.hasRequestedAuthorization ? "\(healthDataManager.providerName) Linked" : "Connect \(healthDataManager.providerName)") {
                     Task {
-                        await healthDataManager.requestAccessAndSync()
+                        let ok = await healthDataManager.requestAccessAndSync()
                         mergeSyncedMoodsFromHealth()
+                        if !ok || healthDataManager.hasRequestedAuthorization {
+                            showHealthConnectSheet = true
+                        }
                     }
                 }
                 .font(.hostGrotesk(.semibold, size: 11))

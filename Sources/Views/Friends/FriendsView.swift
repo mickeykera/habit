@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct FriendsView: View {
+    var isActive: Bool = true
     @Environment(SupabaseSyncService.self) private var syncService
     @Environment(\.modelContext) private var modelContext
     @Query(filter: #Predicate<Habit> { !$0.isArchived },
@@ -83,7 +84,8 @@ struct FriendsView: View {
         } message: {
             Text(errorMessage ?? "Something went wrong.")
         }
-        .task(id: timeframe) {
+        .task(id: "\(isActive)-\(timeframe.rawValue)") {
+            guard isActive else { return }
             await refreshFriends()
         }
     }
@@ -424,13 +426,8 @@ struct FriendsView: View {
     }
 
     private func refreshFriends() async {
-        guard syncService.isConfigured else { return }
-        do {
-            _ = try await syncService.fetchFriends(timeframe: timeframe)
-        } catch {
-            errorMessage = error.localizedDescription
-            showError = true
-        }
+        guard isActive, syncService.isConfigured, syncService.isAuthenticated else { return }
+        _ = try? await syncService.fetchFriends(timeframe: timeframe)
     }
 
     private func initials(from name: String) -> String {
