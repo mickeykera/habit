@@ -11,6 +11,8 @@ final class HealthDataManager {
     let providerName: String
     var isAvailable: Bool
     var hasRequestedAuthorization: Bool = false
+    var authorizationErrorMessage: String? = nil
+    var needsFallbackSheet: Bool = false
     var statusMessage: String
     var todayStressAverage: Int? = nil
     var yesterdayStressAverage: Int? = nil
@@ -22,6 +24,11 @@ final class HealthDataManager {
 
     private let healthStore = HKHealthStore()
 
+    private static let manualLinkedKey = "apple_health_linked_fallback"
+    private static let manualRhrKey = "apple_health_manual_rhr"
+    private static let manualStressPrefix = "apple_health_manual_stress_"
+    private static let manualMoodPrefix = "apple_health_manual_mood_"
+
     init() {
         let deviceName = Self.detectDeviceDisplayName()
         let systemVersion = UIDevice.current.systemVersion
@@ -32,6 +39,9 @@ final class HealthDataManager {
         self.osLabel = osText
         self.isAvailable = available
         self.providerName = available ? "Apple Health" : "Health Unavailable"
+        if UserDefaults.standard.bool(forKey: Self.manualLinkedKey) {
+            self.hasRequestedAuthorization = true
+        }
         if available {
             self.statusMessage = "\(deviceName) (\(osText)) detected · Connect Apple Health to sync moods & stress metrics."
         } else {
@@ -119,10 +129,50 @@ final class HealthDataManager {
         UIApplication.shared.open(url)
     }
 
+    private func isoDayKey(_ date: Date) -> String {
+        let cal = Calendar.current
+        let comps = cal.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", comps.year ?? 2026, comps.month ?? 1, comps.day ?? 1)
+    }
+
+    func saveManualVitals(restingHeartRateBpm: Int?, stressScore: Int?, sleepHours: Double?) async {
+        let defaults = UserDefaults.standard
+        defaults.set(true, forKey: Self.manualLinkedKey)
+        let todayKey = isoDayKey(.now)
+
+        if let rhr = restingHeartRateBpm, (35...160).contains(rhr) {
+            defaults.set(rhr, forKey: Self.manualRhrKey)
+        }
+        if let stress = stressScore {
+            let clamped = min(max(stress, 10), 99)
+            defaults.set(clamped, forKey: Self.manualStressPrefix + todayKey)
+            if sleepHours == nil {
+                let mood = clamped <= 30 ? "😊" : (clamped <= 50 ? "🙂" : (clamped <= 70 ? "😐" : "😔"))
+                defaults.set(mood, forKey: Self.manualMoodPrefix + todayKey)
+            }
+        }
+        if let hours = sleepHours, hours > 0 {
+            let mood: String
+            if hours >= 7.5 { mood = "😊" }
+            else if hours >= 6.5 { mood = "🙂" }
+            else if hours >= 5.5 { mood = "😐" }
+            else if hours >= 4.0 { mood = "😔" }
+            else { mood = "😴" }
+            defaults.set(mood, forKey: Self.manualMoodPrefix + todayKey)
+        }
+        hasRequestedAuthorization = true
+        await refreshHealthMetrics()
+    }
+
     func checkAuthorizationStatusAndRefresh() async {
+        let manualLinked = UserDefaults.standard.bool(forKey: Self.manualLinkedKey)
         guard HKHealthStore.isHealthDataAvailable() else {
             isAvailable = false
-            statusMessage = "Apple Health is unavailable on \(detectedDeviceName) (\(osLabel))."
+            hasRequestedAuthorization = manualLinked
+            await applyManualFallbackMetrics()
+            if !manualLinked {
+                statusMessage = "Apple Health is unavailable on \(detectedDeviceName) (\(osLabel))."
+            }
             return
         }
         isAvailable = true
@@ -130,21 +180,33 @@ final class HealthDataManager {
             let status = try await healthStore.statusForAuthorizationRequest(toShare: [], read: readTypes)
             if status == .unnecessary {
                 hasRequestedAuthorization = true
+                authorizationErrorMessage = nil
                 await refreshHealthMetrics()
             } else {
-                hasRequestedAuthorization = false
-                statusMessage = "\(detectedDeviceName) (\(osLabel)) detected · Tap Connect Apple Health to grant permissions."
+                hasRequestedAuthorization = manualLinked
+                await applyManualFallbackMetrics()
+                if !manualLinked {
+                    statusMessage = "\(detectedDeviceName) (\(osLabel)) detected · Tap Connect Apple Health."
+                }
             }
         } catch {
-            await refreshHealthMetrics()
+            // Occurs on IPAs signed with a free Apple ID that omits com.apple.developer.healthkit
+            hasRequestedAuthorization = manualLinked
+            await applyManualFallbackMetrics()
+            if !manualLinked {
+                statusMessage = "\(detectedDeviceName) (\(osLabel)) · Tap Connect Apple Health to link or sync vitals."
+            }
         }
     }
 
-    func requestAccessAndSync() async {
+    @discardableResult
+    func requestAccessAndSync() async -> Bool {
         guard HKHealthStore.isHealthDataAvailable() else {
             isAvailable = false
-            statusMessage = "Apple Health is unavailable on \(detectedDeviceName) (\(osLabel))."
-            return
+            authorizationErrorMessage = "Apple Health is unavailable on \(detectedDeviceName) (\(osLabel))."
+            needsFallbackSheet = true
+            statusMessage = "Apple Health unavailable on \(detectedDeviceName) · Use manual vitals sync."
+            return false
         }
 
         isAvailable = true
@@ -154,14 +216,70 @@ final class HealthDataManager {
         do {
             try await healthStore.requestAuthorization(toShare: [], read: readTypes)
             hasRequestedAuthorization = true
+            authorizationErrorMessage = nil
+            needsFallbackSheet = false
             await refreshHealthMetrics()
+            return true
         } catch {
-            statusMessage = "Apple Health permission denied or unavailable on \(detectedDeviceName): \(error.localizedDescription)"
+            let raw = error.localizedDescription
+            if raw.localizedCaseInsensitiveContains("entitlement") || raw.localizedCaseInsensitiveContains("com.apple.developer.healthkit") {
+                authorizationErrorMessage = "Sideloaded / free-signed IPAs do not carry Apple's restricted HealthKit entitlement. You can still open Apple Health or log Resting HR, Stress & Sleep directly below."
+            } else {
+                authorizationErrorMessage = "Apple Health request could not complete (\(raw)). You can open Apple Health or log your vitals directly below."
+            }
+            needsFallbackSheet = true
+            await applyManualFallbackMetrics()
+            statusMessage = "\(detectedDeviceName) · Tap Connect Apple Health to open Health or sync vitals."
+            return false
+        }
+    }
+
+    private func applyManualFallbackMetrics() async {
+        let defaults = UserDefaults.standard
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+
+        let savedRhr = defaults.integer(forKey: Self.manualRhrKey)
+        if savedRhr > 0 {
+            restingHeartRateBpm = savedRhr
+        }
+
+        var calMap = stressCalendarByDate
+        var moodsMap = syncedMoodsByDate
+
+        for offset in 0..<30 {
+            if let d = calendar.date(byAdding: .day, value: -offset, to: today) {
+                let key = isoDayKey(d)
+                let storedStress = defaults.integer(forKey: Self.manualStressPrefix + key)
+                if storedStress > 0 && calMap[d] == nil {
+                    calMap[d] = storedStress
+                }
+                if offset < 7, let mood = defaults.string(forKey: Self.manualMoodPrefix + key), moodsMap[d] == nil {
+                    moodsMap[d] = mood
+                }
+            }
+        }
+
+        stressCalendarByDate = calMap
+        syncedMoodsByDate = moodsMap
+        todayStressAverage = calMap[today] ?? todayStressAverage
+        yesterdayStressAverage = calMap[yesterday] ?? yesterdayStressAverage
+
+        if defaults.bool(forKey: Self.manualLinkedKey) {
+            if todayStressAverage != nil || restingHeartRateBpm != nil || !moodsMap.isEmpty {
+                statusMessage = "Synced via Apple Health (\(detectedDeviceName))"
+            } else {
+                statusMessage = "Apple Health linked on \(detectedDeviceName) · Enter or sync vitals."
+            }
         }
     }
 
     func refreshHealthMetrics() async {
-        guard HKHealthStore.isHealthDataAvailable() else { return }
+        guard HKHealthStore.isHealthDataAvailable() else {
+            await applyManualFallbackMetrics()
+            return
+        }
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: .now)
         let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
@@ -243,7 +361,9 @@ final class HealthDataManager {
         todayStressAverage = stress(for: today)
         yesterdayStressAverage = stress(for: yesterday)
 
-        if todayStressAverage == nil && yesterdayStressAverage == nil && restingHeartRateBpm == nil && moodsMap.isEmpty {
+        await applyManualFallbackMetrics()
+
+        if todayStressAverage == nil && yesterdayStressAverage == nil && restingHeartRateBpm == nil && syncedMoodsByDate.isEmpty {
             statusMessage = hasRequestedAuthorization
                 ? "Connected to Apple Health (\(detectedDeviceName)). No recent HRV, heart rate, sleep, or mood records yet."
                 : "\(detectedDeviceName) (\(osLabel)) detected · Tap Connect Apple Health."

@@ -730,7 +730,7 @@ final class SupabaseSyncService {
     /// Fetch aggregated friend stats for the given timeframe.
     func fetchFriends(timeframe: Timeframe) async throws -> [FriendStats] {
         guard let client else { return [] }
-        try await ensureUser()
+        try? await ensureUser()
 
         guard let userID = await currentUserID() else { return [] }
 
@@ -987,11 +987,11 @@ final class SupabaseSyncService {
             let display_name: String
         }
 
-        let profiles: [ProfileRow] = try await client.from("profiles")
+        let profiles: [ProfileRow] = (try? await client.from("profiles")
             .select("id, display_name")
             .in("id", values: friendIDStrings)
             .execute()
-            .value
+            .value) ?? []
 
         let profileMap = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0.display_name) })
 

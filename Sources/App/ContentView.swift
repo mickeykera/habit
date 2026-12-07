@@ -69,7 +69,7 @@ struct ContentView: View {
                         .opacity(selectedTab == .calendar ? 1 : 0)
                         .allowsHitTesting(selectedTab == .calendar)
 
-                    FriendsView()
+                    FriendsView(isActive: selectedTab == .friends)
                         .opacity(selectedTab == .friends ? 1 : 0)
                         .allowsHitTesting(selectedTab == .friends)
 

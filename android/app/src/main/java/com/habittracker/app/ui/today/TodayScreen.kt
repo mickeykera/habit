@@ -697,7 +697,7 @@ fun TodayScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                     ) {
-                        if (checkInMethod == "swipe" && dragOffsetX != 0f) {
+                        if (dragOffsetX != 0f) {
                             Box(
                                 modifier = Modifier
                                     .matchParentSize()
@@ -747,24 +747,23 @@ fun TodayScreen(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(rowBg)
                                 .animateContentSize(animationSpec = tween(durationMillis = AppMotion.STANDARD_MS, easing = AppMotion.UiEaseOut))
+                                .pointerInput(habit.id, selectedDateString, isDone, isSlip, log?.progressValue) {
+                                    detectHorizontalDragGestures(
+                                        onHorizontalDrag = { _, dragAmount ->
+                                            dragOffsetX = (dragOffsetX + dragAmount).coerceIn(-160f, 160f)
+                                        },
+                                        onDragEnd = {
+                                            if (kotlin.math.abs(dragOffsetX) >= 80f) {
+                                                toggleHabitCompletion(habit, log, isDone, isSlip)
+                                            }
+                                            dragOffsetX = 0f
+                                        },
+                                        onDragCancel = { dragOffsetX = 0f }
+                                    )
+                                }
                                 .then(
                                     if (checkInMethod == "swipe") {
-                                        Modifier
-                                            .pointerInput(habit.id, selectedDateString, isDone, isSlip, log?.progressValue) {
-                                                detectHorizontalDragGestures(
-                                                    onHorizontalDrag = { _, dragAmount ->
-                                                        dragOffsetX = (dragOffsetX + dragAmount).coerceIn(-160f, 160f)
-                                                    },
-                                                    onDragEnd = {
-                                                        if (kotlin.math.abs(dragOffsetX) >= 80f) {
-                                                            toggleHabitCompletion(habit, log, isDone, isSlip)
-                                                        }
-                                                        dragOffsetX = 0f
-                                                    },
-                                                    onDragCancel = { dragOffsetX = 0f }
-                                                )
-                                            }
-                                            .pressScaleClickable(pressedScale = 0.985f) { editingHabit = habit }
+                                        Modifier.pressScaleClickable(pressedScale = 0.985f) { editingHabit = habit }
                                     } else {
                                         Modifier.pressScaleClickable(pressedScale = 0.985f) {
                                             toggleHabitCompletion(habit, log, isDone, isSlip)
