@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle full orbital track -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M28,54 A26,26 0 1,1 80,54 A26,26 0 1,1 28,54"
+        android:strokeAlpha="0.14"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.2" />
+    <!-- Cobalt Blue open rhythm arc -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M79.43,48.59 A26,26 0 1,1 50.38,28.25"
+        android:strokeColor="#2E5BFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="7.2" />
+    <!-- Floating off-white orbital dot in breathing gap -->
+    <path
+        android:fillColor="#FAFBFD"
+        android:pathData="M68.20,35.94 A4.5,4.5 0 1,1 77.20,35.94 A4.5,4.5 0 1,1 68.20,35.94 Z" />
+    <!-- Understated centered check-glide -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M44.5,55.0 L51.8,62.2 L64.8,48.0"
+        android:strokeColor="#F9FAFE"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.4" />
+</vector>
