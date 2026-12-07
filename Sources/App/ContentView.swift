@@ -44,11 +44,12 @@ struct ContentView: View {
     @AppStorage("hasChosenCheckInMethod") private var hasChosenCheckInMethod: Bool = false
     @AppStorage("wallpaperTheme") private var wallpaperTheme: String = "default"
     @AppStorage("safeLockEnabled") private var safeLockEnabled: Bool = false
-    @AppStorage("safeLockPin") private var safeLockPin: String = ""
     @State private var showCheckInPrompt = false
     @State private var isSafeLockUnlocked = false
     @State private var safeLockAttempt = ""
     @State private var safeLockError = false
+    @State private var safeLockFailures = 0
+    @State private var safeLockCooldownUntil: Date? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -110,7 +111,7 @@ struct ContentView: View {
         .background(Color.pageGround.ignoresSafeArea())
         .id("wallpaper-\(wallpaperTheme)")
         .overlay {
-            if safeLockEnabled && safeLockPin.count == 4 && !isSafeLockUnlocked {
+            if safeLockEnabled && SafeLockHelper.isLockActive && !isSafeLockUnlocked {
                 ZStack {
                     Color.pageGround.ignoresSafeArea()
                     VStack(spacing: 16) {
@@ -130,18 +131,34 @@ struct ContentView: View {
                             .frame(width: 160)
                             .background(Color.cardSurface)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
-                        if safeLockError {
+                        if let cooldown = safeLockCooldownUntil, cooldown > .now {
+                            let secs = Int(ceil(cooldown.timeIntervalSinceNow))
+                            Text("Too many attempts. Try again in \(secs)s")
+                                .font(.hostGrotesk(.medium, size: 12))
+                                .foregroundStyle(Color.negativeRed)
+                        } else if safeLockError {
                             Text("Incorrect PIN")
                                 .font(.hostGrotesk(.medium, size: 12))
                                 .foregroundStyle(Color.negativeRed)
                         }
                         Button("Unlock") {
-                            if safeLockAttempt == safeLockPin {
+                            if let cooldown = safeLockCooldownUntil, cooldown > .now {
+                                return
+                            }
+                            if SafeLockHelper.verify(attempt: safeLockAttempt) {
                                 isSafeLockUnlocked = true
                                 safeLockError = false
+                                safeLockFailures = 0
+                                safeLockCooldownUntil = nil
                                 safeLockAttempt = ""
                             } else {
+                                safeLockFailures += 1
                                 safeLockError = true
+                                safeLockAttempt = ""
+                                if safeLockFailures >= 5 {
+                                    safeLockCooldownUntil = Date.now.addingTimeInterval(30)
+                                    safeLockFailures = 0
+                                }
                             }
                         }
                         .font(.hostGrotesk(.semibold, size: 15))
@@ -184,7 +201,11 @@ struct ContentView: View {
             ReminderManager.rescheduleAll(modelContext: modelContext)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
+            if phase == .background && SafeLockHelper.isLockActive {
+                isSafeLockUnlocked = false
+                safeLockAttempt = ""
+                safeLockError = false
+            } else if phase == .active {
                 Task {
                     await subscriptionManager.updateEntitlements(syncService: syncService)
                 }

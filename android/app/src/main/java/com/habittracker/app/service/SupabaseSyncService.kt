@@ -274,7 +274,11 @@ class SupabaseSyncService(context: Context) {
 
     suspend fun handleAuthCallback(uri: android.net.Uri?): Boolean = withContext(Dispatchers.IO) {
         if (uri == null || !isConfigured) return@withContext false
-        if (uri.scheme != "com.legacy.HabitTracker") return@withContext false
+        if (!"com.legacy.HabitTracker".equals(uri.scheme, ignoreCase = true) ||
+            !"callback".equals(uri.host, ignoreCase = true)
+        ) {
+            return@withContext false
+        }
 
         val params = mutableMapOf<String, String>()
         listOfNotNull(uri.encodedFragment, uri.encodedQuery).forEach { part ->
@@ -621,7 +625,9 @@ class SupabaseSyncService(context: Context) {
     suspend fun deleteHabit(habitId: String): Result<Unit> = withContext(Dispatchers.IO) {
         if (!ensureSession()) return@withContext Result.failure(Exception("Cloud session unavailable"))
         try {
-            val endpoint = "$supabaseUrl/rest/v1/habits?id=eq.$habitId&user_id=eq.$currentUserId"
+            val encHabit = URLEncoder.encode(habitId, "UTF-8")
+            val encUid = URLEncoder.encode(currentUserId, "UTF-8")
+            val endpoint = "$supabaseUrl/rest/v1/habits?id=eq.$encHabit&user_id=eq.$encUid"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "DELETE"
                 setRequestProperty("apikey", supabaseAnonKey)
@@ -669,7 +675,9 @@ class SupabaseSyncService(context: Context) {
         if (!ensureSession()) return@withContext Result.failure(Exception("Cloud session unavailable"))
         try {
             if (mood.isNullOrBlank()) {
-                val endpoint = "$supabaseUrl/rest/v1/daily_moods?user_id=eq.$currentUserId&date=eq.$dateString"
+                val encUid = URLEncoder.encode(currentUserId, "UTF-8")
+                val encDate = URLEncoder.encode(dateString, "UTF-8")
+                val endpoint = "$supabaseUrl/rest/v1/daily_moods?user_id=eq.$encUid&date=eq.$encDate"
                 val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                     requestMethod = "DELETE"
                     setRequestProperty("apikey", supabaseAnonKey)
@@ -996,21 +1004,54 @@ class SupabaseSyncService(context: Context) {
         try {
             ensureProfile()
             val normalized = code.trim().uppercase()
-            val lookupUrl = "$supabaseUrl/rest/v1/profiles?select=id&friend_code=eq.$normalized&limit=1"
-            val lookupReq = (URL(lookupUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("apikey", supabaseAnonKey)
-                setRequestProperty("Authorization", "Bearer $accessToken")
+            if (!Regex("^[A-Z0-9]{6}$").matches(normalized)) {
+                return@withContext Result.failure(Exception("Friend code must be 6 letters or numbers."))
             }
-            val lookupCode = lookupReq.responseCode
-            if (lookupCode !in 200..299) {
-                return@withContext Result.failure(Exception("Friend lookup failed ($lookupCode)"))
+
+            var friendId = ""
+            // Prefer SECURITY DEFINER RPC lookup (protects profiles from broad reads)
+            try {
+                val rpcUrl = "$supabaseUrl/rest/v1/rpc/lookup_friend_by_code"
+                val rpcReq = (URL(rpcUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("apikey", supabaseAnonKey)
+                    setRequestProperty("Authorization", "Bearer $accessToken")
+                    setRequestProperty("Content-Type", "application/json")
+                    doOutput = true
+                }
+                val rpcBody = JSONObject().apply { put("target_code", normalized) }
+                OutputStreamWriter(rpcReq.outputStream).use { it.write(rpcBody.toString()) }
+                val rpcCode = rpcReq.responseCode
+                if (rpcCode in 200..299) {
+                    val raw = readBody(rpcReq, rpcCode).trim().trim('"')
+                    if (raw.isNotBlank() && raw != "null") {
+                        friendId = raw
+                    }
+                }
+            } catch (_: Exception) {
             }
-            val arr = JSONArray(readBody(lookupReq, lookupCode))
-            if (arr.length() == 0) {
+
+            if (friendId.isBlank()) {
+                val encodedCode = URLEncoder.encode(normalized, "UTF-8")
+                val lookupUrl = "$supabaseUrl/rest/v1/profiles?select=id&friend_code=eq.$encodedCode&limit=1"
+                val lookupReq = (URL(lookupUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("apikey", supabaseAnonKey)
+                    setRequestProperty("Authorization", "Bearer $accessToken")
+                }
+                val lookupCode = lookupReq.responseCode
+                if (lookupCode !in 200..299) {
+                    return@withContext Result.failure(Exception("Friend lookup failed ($lookupCode)"))
+                }
+                val arr = JSONArray(readBody(lookupReq, lookupCode))
+                if (arr.length() == 0) {
+                    return@withContext Result.failure(Exception("No user found with friend code $normalized"))
+                }
+                friendId = arr.getJSONObject(0).optString("id")
+            }
+            if (friendId.isBlank()) {
                 return@withContext Result.failure(Exception("No user found with friend code $normalized"))
             }
-            val friendId = arr.getJSONObject(0).optString("id")
             if (friendId == currentUserId) {
                 return@withContext Result.failure(Exception("You can't add yourself as a friend."))
             }

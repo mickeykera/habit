@@ -333,7 +333,9 @@ final class SupabaseSyncService {
 
     /// Handle incoming deep link from email confirmation or OAuth callback.
     func handleAuthCallback(url: URL) async {
-        guard let client else { return }
+        guard let client,
+              url.scheme?.caseInsensitiveCompare("com.legacy.HabitTracker") == .orderedSame,
+              url.host?.caseInsensitiveCompare("callback") == .orderedSame else { return }
         guard let session = try? await client.auth.session(from: url) else { return }
         applySession(session)
         try? await ensureUser()
@@ -920,6 +922,14 @@ final class SupabaseSyncService {
         client: SupabaseClient,
         code: String
     ) async throws -> UUID? {
+        if let rpcUUID: UUID? = try? await client
+            .rpc("lookup_friend_by_code", params: ["target_code": code])
+            .execute()
+            .value,
+           let resolved = rpcUUID {
+            return resolved
+        }
+
         struct ProfileLookup: Decodable, Sendable {
             let id: UUID
         }

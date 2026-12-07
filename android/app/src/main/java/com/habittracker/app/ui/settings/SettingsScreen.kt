@@ -100,6 +100,7 @@ import com.habittracker.app.monetization.AdManager
 import com.habittracker.app.monetization.AdminProGrantsDialog
 import com.habittracker.app.monetization.SubscriptionManager
 import com.habittracker.app.notifications.ReminderScheduler
+import com.habittracker.app.security.SecurityHelper
 import com.habittracker.app.service.DailyQuote
 import com.habittracker.app.service.DailyQuotesService
 import com.habittracker.app.service.SupabaseSyncService
@@ -170,8 +171,7 @@ fun SettingsScreen(
     var dailyReminderHour by remember { mutableIntStateOf(prefs.getInt("daily_reminder_hour", 9)) }
     var dailyReminderMinute by remember { mutableIntStateOf(prefs.getInt("daily_reminder_minute", 0)) }
     var wallpaperTheme by remember { mutableStateOf(prefs.getString("wallpaper_theme", "default") ?: "default") }
-    var safeLockEnabled by remember { mutableStateOf(prefs.getBoolean("safelock_enabled", false)) }
-    var safeLockPin by remember { mutableStateOf(prefs.getString("safelock_pin", "") ?: "") }
+    var safeLockEnabled by remember { mutableStateOf(SecurityHelper.isLockActive(prefs)) }
     var healthSnapshot by remember { mutableStateOf(HealthMetricsSnapshot()) }
     var isHealthSyncing by remember { mutableStateOf(false) }
     val weekStartKey = remember {
@@ -1614,14 +1614,19 @@ fun SettingsScreen(
     }
 
     if (showSafeLockDialog) {
-        var pinInput by remember { mutableStateOf(safeLockPin) }
+        var pinInput by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showSafeLockDialog = false },
             containerColor = PageGround,
             title = { Text("SafeLock PIN", fontWeight = FontWeight.Bold, color = PrimaryText) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Protect HabitTracker with a 4-digit privacy PIN on launch.", fontSize = 13.sp, color = MutedText)
+                    Text(
+                        if (safeLockEnabled) "Enter a new 4-digit PIN to update SafeLock, or disable it."
+                        else "Protect HabitTracker with a salted, hashed 4-digit privacy PIN.",
+                        fontSize = 13.sp,
+                        color = MutedText
+                    )
                     OutlinedTextField(
                         value = pinInput,
                         onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) pinInput = it },
@@ -1636,12 +1641,8 @@ fun SettingsScreen(
                 Button(
                     onClick = {
                         if (pinInput.length == 4) {
-                            safeLockPin = pinInput
+                            SecurityHelper.savePin(prefs, pinInput)
                             safeLockEnabled = true
-                            prefs.edit()
-                                .putString("safelock_pin", pinInput)
-                                .putBoolean("safelock_enabled", true)
-                                .apply()
                             showSafeLockDialog = false
                             Toast.makeText(context, "SafeLock PIN enabled", Toast.LENGTH_SHORT).show()
                         } else {
@@ -1656,8 +1657,8 @@ fun SettingsScreen(
             dismissButton = {
                 if (safeLockEnabled) {
                     TextButton(onClick = {
+                        SecurityHelper.clearPin(prefs)
                         safeLockEnabled = false
-                        prefs.edit().putBoolean("safelock_enabled", false).apply()
                         showSafeLockDialog = false
                     }) {
                         Text("Disable", color = Color(0xFFDC2626))

@@ -53,10 +53,32 @@ $$;
 
 ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
 
--- Anyone can look up profiles (needed for friend code lookup)
+-- Users can read their own profile OR profiles of connected friends (prevents public email scraping)
 DROP POLICY IF EXISTS "profiles_select" ON profiles;
 CREATE POLICY "profiles_select" ON profiles
-    FOR SELECT USING (true);
+    FOR SELECT USING (
+        auth.uid() = id
+        OR EXISTS (
+            SELECT 1 FROM friend_connections fc
+            WHERE (fc.user_id_a = auth.uid() AND fc.user_id_b = profiles.id)
+               OR (fc.user_id_b = auth.uid() AND fc.user_id_a = profiles.id)
+        )
+    );
+
+-- Safe RPC for friend-code lookup without exposing emails or admin flags
+CREATE OR REPLACE FUNCTION lookup_friend_by_code(target_code TEXT)
+RETURNS UUID
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT id FROM profiles
+    WHERE UPPER(TRIM(friend_code)) = UPPER(TRIM(target_code))
+    LIMIT 1;
+$$;
+REVOKE ALL ON FUNCTION lookup_friend_by_code(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION lookup_friend_by_code(TEXT) TO authenticated;
 
 -- Users can only insert their own profile
 DROP POLICY IF EXISTS "profiles_insert" ON profiles;
@@ -513,8 +535,8 @@ CREATE POLICY "user_preferences_delete" ON user_preferences
 -- SCHEMA & ROLE GRANTS (prevent "permission denied for table profiles")
 -- ============================================================
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
-GRANT SELECT ON TABLE profiles TO anon, authenticated;
-GRANT INSERT, UPDATE ON TABLE profiles TO authenticated;
+REVOKE ALL ON TABLE profiles FROM anon;
+GRANT SELECT, INSERT, UPDATE ON TABLE profiles TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE pro_grants TO authenticated;
 GRANT SELECT, INSERT, DELETE ON TABLE friend_connections TO authenticated;
 GRANT SELECT, INSERT, UPDATE ON TABLE daily_stats TO authenticated;
