@@ -40,10 +40,12 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,9 +56,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import com.habittracker.app.security.SecurityHelper
 import com.habittracker.app.data.AppDatabase
 import com.habittracker.app.data.Habit
 import com.habittracker.app.data.LocalJsonStore
@@ -176,12 +183,27 @@ fun MainScreen(
         mutableStateOf(!prefs.getBoolean("has_chosen_check_in_method", false))
     }
     var isSafeLockUnlocked by remember {
-        val enabled = prefs.getBoolean("safelock_enabled", false)
-        val pin = prefs.getString("safelock_pin", "") ?: ""
-        mutableStateOf(!(enabled && pin.length == 4))
+        mutableStateOf(!SecurityHelper.isLockActive(prefs))
     }
     var safeLockAttempt by remember { mutableStateOf("") }
     var safeLockError by remember { mutableStateOf(false) }
+    var safeLockFailures by remember { mutableIntStateOf(0) }
+    var safeLockCooldownUntilMs by remember { mutableLongStateOf(0L) }
+
+    DisposableEffect(context) {
+        val owner = context as? LifecycleOwner
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && SecurityHelper.isLockActive(prefs)) {
+                isSafeLockUnlocked = false
+                safeLockAttempt = ""
+                safeLockError = false
+            }
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose {
+            owner?.lifecycle?.removeObserver(observer)
+        }
+    }
 
     LaunchedEffect(Unit) {
         applyWallpaperTheme(prefs.getString("wallpaper_theme", "default") ?: "default")
@@ -395,13 +417,19 @@ fun MainScreen(
             )
         }
 
-        if (!isSafeLockUnlocked) {
-            val expectedPin = prefs.getString("safelock_pin", "") ?: ""
+        if (!isSafeLockUnlocked && SecurityHelper.isLockActive(prefs)) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(PageGround)
-                    .clickable(enabled = false) {},
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -420,17 +448,33 @@ fun MainScreen(
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.width(180.dp)
                     )
-                    if (safeLockError) {
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs < safeLockCooldownUntilMs) {
+                        val secs = ((safeLockCooldownUntilMs - nowMs) / 1000L) + 1L
+                        Text("Too many attempts. Try again in ${secs}s", fontSize = 12.sp, color = com.habittracker.app.theme.NegativeRed)
+                    } else if (safeLockError) {
                         Text("Incorrect PIN", fontSize = 12.sp, color = com.habittracker.app.theme.NegativeRed)
                     }
                     Button(
                         onClick = {
-                            if (safeLockAttempt == expectedPin) {
+                            val currentNow = System.currentTimeMillis()
+                            if (currentNow < safeLockCooldownUntilMs) {
+                                return@Button
+                            }
+                            if (SecurityHelper.verifyPin(prefs, safeLockAttempt)) {
                                 isSafeLockUnlocked = true
                                 safeLockError = false
+                                safeLockFailures = 0
+                                safeLockCooldownUntilMs = 0L
                                 safeLockAttempt = ""
                             } else {
+                                safeLockFailures += 1
                                 safeLockError = true
+                                safeLockAttempt = ""
+                                if (safeLockFailures >= 5) {
+                                    safeLockCooldownUntilMs = currentNow + 30_000L
+                                    safeLockFailures = 0
+                                }
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),

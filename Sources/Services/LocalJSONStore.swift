@@ -100,7 +100,13 @@ enum LocalJSONStore {
         let isoFormatter = ISO8601DateFormatter()
         isoFormatter.formatOptions = [.withInternetDateTime]
 
-        let calendar = Calendar.current
+        var savedMoods: [String: String] = [:]
+        for (key, value) in defaults.dictionaryRepresentation() {
+            if key.hasPrefix("mood_"), let emoji = value as? String, !emoji.isEmpty {
+                let trimmedKey = String(key.dropFirst("mood_".count))
+                savedMoods[trimmedKey] = emoji
+            }
+        }
 
         let habitPayloads: [HabitPayload] = habits.map { habit in
             let slots = habit.reminderTimes
@@ -171,7 +177,7 @@ enum LocalJSONStore {
                 checkInMethod: defaults.string(forKey: "checkInMethod") ?? "tap",
                 hasChosenCheckInMethod: defaults.bool(forKey: "hasChosenCheckInMethod")
             ),
-            moods: [:],
+            moods: savedMoods,
             habits: habitPayloads
         )
 
@@ -279,6 +285,9 @@ enum LocalJSONStore {
                 }
                 if !payload.profile.friendCode.isEmpty {
                     defaults.set(payload.profile.friendCode, forKey: "friendCode")
+                }
+                for (moodKey, emoji) in payload.moods where !emoji.isEmpty {
+                    defaults.set(emoji, forKey: "mood_\(moodKey)")
                 }
             }
             let imported = insertHabitPayloads(payload.habits, modelContext: modelContext)

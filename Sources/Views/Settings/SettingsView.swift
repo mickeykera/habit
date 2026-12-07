@@ -19,7 +19,6 @@ struct SettingsView: View {
     @AppStorage("dailyReminderMinute") private var dailyReminderMinute: Int = 0
     @AppStorage("wallpaperTheme") private var wallpaperTheme: String = "default"
     @AppStorage("safeLockEnabled") private var safeLockEnabled: Bool = false
-    @AppStorage("safeLockPin") private var safeLockPin: String = ""
 
     @State private var displayName: String = ""
     @State private var isEditingName: Bool = false
@@ -628,8 +627,9 @@ struct SettingsView: View {
                 Section {
                     Button("Enable SafeLock PIN") {
                         guard pinDraft.count == 4 else { return }
-                        safeLockPin = pinDraft
+                        SafeLockHelper.savePin(pinDraft)
                         safeLockEnabled = true
+                        pinDraft = ""
                         showSafeLockSheet = false
                     }
                     .foregroundStyle(Color.cobaltBlue)
@@ -637,7 +637,9 @@ struct SettingsView: View {
 
                     if safeLockEnabled {
                         Button("Disable SafeLock", role: .destructive) {
+                            SafeLockHelper.clearPin()
                             safeLockEnabled = false
+                            pinDraft = ""
                             showSafeLockSheet = false
                         }
                     }
@@ -882,7 +884,7 @@ struct SettingsView: View {
                 icon: "lock.shield"
             ) {
                 if subscriptionManager.isSubscribed {
-                    pinDraft = safeLockPin
+                    pinDraft = ""
                     showSafeLockSheet = true
                 } else {
                     showPaywallSheet = true
