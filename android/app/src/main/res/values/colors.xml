@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="page_ground">#FFFFFF</color>
-    <color name="card_surface">#F7F6F6</color>
-    <color name="primary_text">#201F20</color>
-    <color name="secondary_text">#494949</color>
-    <color name="muted_text">#606060</color>
-    <color name="cobalt_blue">#2E5BFF</color>
-    <color name="hairline">#E0E0DF</color>
+    <color name="card_surface">#F2F6FF</color>
+    <color name="primary_text">#0A193A</color>
+    <color name="secondary_text">#33466E</color>
+    <color name="muted_text">#56688F</color>
+    <color name="navy_surface">#0B1A3B</color>
+    <color name="cobalt_blue">#0055FF</color>
+    <color name="hairline">#D4E0F7</color>
 </resources>

@@ -65,8 +65,13 @@ import com.habittracker.app.domain.StreakCalculator
 import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
 import com.habittracker.app.theme.CobaltLabel
+import com.habittracker.app.theme.ElectricBlueBright
 import com.habittracker.app.theme.Hairline
+import com.habittracker.app.theme.InverseText
 import com.habittracker.app.theme.MutedText
+import com.habittracker.app.theme.NavyElevated
+import com.habittracker.app.theme.NavySurface
+import com.habittracker.app.theme.NavyTrack
 import com.habittracker.app.theme.NegativeRed
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
@@ -575,8 +580,8 @@ private fun SummaryHeroCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(CardSurface)
-            .border(1.dp, Hairline, RoundedCornerShape(14.dp))
+            .background(NavySurface)
+            .border(1.dp, NavyTrack, RoundedCornerShape(14.dp))
             .padding(16.dp)
     ) {
         Row(
@@ -585,16 +590,16 @@ private fun SummaryHeroCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(eyebrow, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CobaltBlue, letterSpacing = 0.8.sp)
+                Text(eyebrow, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = ElectricBlueBright, letterSpacing = 0.8.sp)
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "$percent%",
                     fontSize = 32.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,
-                    color = PrimaryText
+                    color = InverseText
                 )
-                Text(subtitle, fontSize = 12.sp, color = SecondaryText)
+                Text(subtitle, fontSize = 12.sp, color = InverseText.copy(alpha = 0.78f))
             }
 
             val animatedSweep by animateFloatAsState(
@@ -612,14 +617,14 @@ private fun SummaryHeroCard(
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     drawArc(
-                        color = Hairline,
+                        color = NavyTrack,
                         startAngle = 0f,
                         sweepAngle = 360f,
                         useCenter = false,
                         style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
                     )
                     drawArc(
-                        color = CobaltBlue,
+                        color = ElectricBlueBright,
                         startAngle = -90f,
                         sweepAngle = animatedSweep,
                         useCenter = false,
@@ -631,7 +636,7 @@ private fun SummaryHeroCard(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,
-                    color = CobaltBlue
+                    color = InverseText
                 )
             }
         }
@@ -663,7 +668,7 @@ private fun SummaryHeroCard(
                                 .fillMaxWidth()
                                 .weight(1f)
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(PageGround),
+                                .background(NavyElevated),
                             contentAlignment = Alignment.BottomCenter
                         ) {
                             Box(
@@ -671,14 +676,14 @@ private fun SummaryHeroCard(
                                     .fillMaxWidth()
                                     .fillMaxHeight(animatedHeight)
                                     .clip(RoundedCornerShape(4.dp))
-                                    .background(if (ratio > 0f) CobaltBlue else Hairline)
+                                    .background(if (ratio > 0f) ElectricBlueBright else NavyTrack)
                             )
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = barLabels.getOrElse(idx) { "" },
                             fontSize = 10.sp,
-                            color = MutedText,
+                            color = InverseText.copy(alpha = 0.75f),
                             fontFamily = FontFamily.Monospace
                         )
                     }

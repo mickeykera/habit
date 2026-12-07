@@ -27,10 +27,14 @@ val BronzeMedalBrush: Brush = SolidColor(CardSurface)
 private val LightColorScheme = lightColorScheme(
     primary = CobaltBlue,
     onPrimary = CobaltLabel,
+    secondary = NavySurface,
+    onSecondary = InverseText,
     background = PageGround,
     onBackground = PrimaryText,
     surface = CardSurface,
     onSurface = PrimaryText,
+    surfaceVariant = CardSurface,
+    onSurfaceVariant = SecondaryText,
     outline = Hairline
 )
 

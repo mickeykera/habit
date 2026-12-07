@@ -125,29 +125,29 @@ struct ReportView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(eyebrow)
                         .font(.hostGrotesk(.bold, size: 10))
-                        .foregroundStyle(Color.cobaltBlue)
+                        .foregroundStyle(Color.electricBlueBright)
 
                     Text("\(percent)%")
                         .font(.hostGrotesk(.bold, size: 30))
                         .monospacedDigit()
                         .contentTransition(.numericText())
-                        .foregroundStyle(Color.primaryText)
+                        .foregroundStyle(Color.inverseText)
 
                     Text(subtitle)
                         .font(.hostGrotesk(.regular, size: 12))
-                        .foregroundStyle(Color.secondaryText)
+                        .foregroundStyle(Color.inverseText.opacity(0.78))
                 }
 
                 Spacer()
 
                 ZStack {
                     Circle()
-                        .stroke(Color.hairline, lineWidth: 6)
+                        .stroke(Color.navyTrack, lineWidth: 6)
                         .frame(width: 56, height: 56)
 
                     Circle()
                         .trim(from: 0, to: CGFloat(min(max(percent, 0), 100)) / 100.0)
-                        .stroke(Color.cobaltBlue, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                        .stroke(Color.electricBlueBright, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .frame(width: 56, height: 56)
                         .animation(.snappySpring, value: percent)
@@ -155,7 +155,7 @@ struct ReportView: View {
                     Text("\(percent)%")
                         .font(.hostGrotesk(.bold, size: 12))
                         .monospacedDigit()
-                        .foregroundStyle(Color.cobaltBlue)
+                        .foregroundStyle(Color.inverseText)
                 }
             }
 
@@ -166,9 +166,9 @@ struct ReportView: View {
                             GeometryReader { geo in
                                 ZStack(alignment: .bottom) {
                                     RoundedRectangle(cornerRadius: 4)
-                                        .fill(Color.pageGround)
+                                        .fill(Color.navyElevated)
                                     RoundedRectangle(cornerRadius: 4)
-                                        .fill(ratio > 0 ? Color.cobaltBlue : Color.hairline)
+                                        .fill(ratio > 0 ? Color.electricBlueBright : Color.navyTrack)
                                         .frame(height: max(3, geo.size.height * CGFloat(min(max(ratio, 0), 1))))
                                         .animation(.snappySpring, value: ratio)
                                 }
@@ -177,16 +177,16 @@ struct ReportView: View {
 
                             Text(idx < labels.count ? labels[idx] : "")
                                 .font(.hostGrotesk(.medium, size: 10))
-                                .foregroundStyle(Color.mutedText)
+                                .foregroundStyle(Color.inverseText.opacity(0.75))
                         }
                     }
                 }
             }
         }
         .padding(16)
-        .background(Color.cardSurface)
+        .background(Color.navySurface)
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.hairline, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.navyTrack, lineWidth: 1))
     }
 
     // MARK: 1. WEEKLY REPORT
