@@ -3,6 +3,8 @@ import SwiftUI
 struct WeekStripView: View {
     @Binding var selectedDate: Date
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var weekNamespace
     @State private var weekOffset: Int = 0
 
     private let calendar: Calendar = {
@@ -27,7 +29,7 @@ struct WeekStripView: View {
     }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             ForEach(currentWeekDates, id: \.self) { date in
                 let weekdayIndex = (calendar.component(.weekday, from: date) + 5) % 7 // Monday = 0 .. Sunday = 6
                 let dayNumber = calendar.component(.day, from: date)
@@ -35,13 +37,13 @@ struct WeekStripView: View {
                 let isToday = calendar.isDateInToday(date)
 
                 Button {
-                    withAnimation(.snappySpring) {
+                    withAnimation(reduceMotion ? .none : .snappySpring) {
                         selectedDate = calendar.startOfDay(for: date)
                     }
                 } label: {
-                    VStack(spacing: 6) {
+                    VStack(spacing: 5) {
                         Text(dayLabels[weekdayIndex])
-                            .font(.hostGrotesk(isSelected ? .semibold : .medium, size: 12))
+                            .font(.hostGrotesk(isSelected ? .semibold : .medium, size: 11))
                             .foregroundStyle(isSelected ? Color.cobaltBlue : Color.mutedText)
 
                         ZStack {
@@ -49,49 +51,59 @@ struct WeekStripView: View {
                                 Circle()
                                     .strokeBorder(Color.cobaltBlue, lineWidth: 2)
                                     .background(Circle().fill(Color.cobaltBlue.opacity(0.12)))
-                                    .frame(width: 32, height: 32)
+                                    .frame(width: 30, height: 30)
+                                    .matchedGeometryEffect(id: "selectedWeekCircle", in: weekNamespace)
 
                                 Text("\(dayNumber)")
                                     .font(.hostGrotesk(.semibold, size: 13))
                                     .monospacedDigit()
+                                    .contentTransition(.numericText())
                                     .foregroundStyle(Color.cobaltBlue)
                             } else {
                                 Circle()
                                     .fill(isToday ? Color.cardSurface : Color.clear)
-                                    .frame(width: 32, height: 32)
+                                    .frame(width: 30, height: 30)
 
                                 Text("\(dayNumber)")
                                     .font(.hostGrotesk(.medium, size: 13))
                                     .monospacedDigit()
+                                    .contentTransition(.numericText())
                                     .foregroundStyle(isToday ? Color.cobaltBlue : Color.primaryText)
                             }
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    .frame(height: 68)
-                    .background(
-                        isSelected ? Color.cardSurface : Color.clear
-                    )
-                    .clipShape(Capsule())
+                    .frame(height: 62)
+                    .background {
+                        if isSelected {
+                            Capsule()
+                                .fill(Color.cardSurface)
+                                .matchedGeometryEffect(id: "selectedWeekCapsule", in: weekNamespace)
+                        }
+                    }
                 }
                 .buttonStyle(AppPillButtonStyle())
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
         .background(Color.pageGround)
-        .gesture(
-            DragGesture(minimumDistance: 40, coordinateSpace: .local)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 36, coordinateSpace: .local)
                 .onEnded { value in
-                    if value.translation.width < -40 {
-                        withAnimation(.snappySpring) {
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard abs(dx) > abs(dy) * 1.25 else { return }
+
+                    if dx < -40 {
+                        withAnimation(reduceMotion ? .none : .snappySpring) {
                             weekOffset += 1
                             if let newDate = calendar.date(byAdding: .weekOfYear, value: 1, to: selectedDate) {
                                 selectedDate = calendar.startOfDay(for: newDate)
                             }
                         }
-                    } else if value.translation.width > 40 {
-                        withAnimation(.snappySpring) {
+                    } else if dx > 40 {
+                        withAnimation(reduceMotion ? .none : .snappySpring) {
                             weekOffset -= 1
                             if let newDate = calendar.date(byAdding: .weekOfYear, value: -1, to: selectedDate) {
                                 selectedDate = calendar.startOfDay(for: newDate)

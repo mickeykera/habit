@@ -16,6 +16,7 @@ struct HabitRowView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragOffset: CGFloat = 0
     @State private var isHorizontalSwipeLocked: Bool? = nil
+    @State private var isPressed: Bool = false
 
     private var isCompleted: Bool {
         log?.isCompleted ?? false
@@ -35,6 +36,10 @@ struct HabitRowView: View {
             asOf: date,
             logs: habit.logs
         )
+    }
+
+    private var crossedSwipeThreshold: Bool {
+        abs(dragOffset) >= 52
     }
 
     private func triggerCheckIn() {
@@ -72,6 +77,8 @@ struct HabitRowView: View {
     }
 
     var body: some View {
+        let swipeProgress = min(1.0, abs(dragOffset) / 52.0)
+
         ZStack {
             if dragOffset != 0 {
                 HStack {
@@ -82,6 +89,8 @@ struct HabitRowView: View {
                         )
                         .font(.hostGrotesk(.semibold, size: 13))
                         .foregroundStyle(Color.cobaltLabel)
+                        .scaleEffect(0.84 + 0.20 * swipeProgress)
+                        .opacity(0.45 + 0.55 * swipeProgress)
                         Spacer()
                     } else {
                         Spacer()
@@ -91,28 +100,31 @@ struct HabitRowView: View {
                         )
                         .font(.hostGrotesk(.semibold, size: 13))
                         .foregroundStyle(Color.cobaltLabel)
+                        .scaleEffect(0.84 + 0.20 * swipeProgress)
+                        .opacity(0.45 + 0.55 * swipeProgress)
                     }
                 }
                 .padding(.horizontal, 16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(habit.type == .quit ? Color.red : Color.cobaltBlue)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
             }
 
             HStack(spacing: 12) {
                 // Left: Habit icon or emoji badge
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8)
+                    RoundedRectangle(cornerRadius: 10)
                         .fill(
                             (habit.type == .quit && isSlip)
-                            ? Color.red.opacity(0.12)
-                            : (isCompleted ? Color.cobaltBlue.opacity(0.12) : Color.pageGround)
+                            ? Color.red.opacity(0.14)
+                            : (isCompleted ? Color.cobaltBlue.opacity(0.14) : Color.pageGround)
                         )
                         .frame(width: 40, height: 40)
 
                     if let emoji = habit.customEmoji {
                         Text(emoji)
                             .font(.system(size: 20))
+                            .scaleEffect(isCompleted && !reduceMotion ? 1.06 : 1.0)
                     } else {
                         Image(systemName: habit.iconName)
                             .font(.system(size: 18, weight: .medium))
@@ -121,10 +133,11 @@ struct HabitRowView: View {
                                 ? Color.red
                                 : (isCompleted ? Color.cobaltBlue : Color.secondaryText)
                             )
+                            .contentTransition(.symbolEffect(.replace))
                     }
                 }
 
-                // Center: Title + Optional description + Compact pill tags
+                // Center: Title + Optional description + Compact pill tags + animated progress bar
                 VStack(alignment: .leading, spacing: 4) {
                     Text(habit.title)
                         .font(.hostGrotesk(.medium, size: 16))
@@ -166,6 +179,7 @@ struct HabitRowView: View {
                             Text(label)
                                 .font(.hostGrotesk(.medium, size: 11))
                                 .monospacedDigit()
+                                .contentTransition(.numericText())
                                 .foregroundStyle(isCompleted ? Color.cobaltBlue : Color.mutedText)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2.5)
@@ -256,9 +270,26 @@ struct HabitRowView: View {
                             .buttonStyle(.plain)
                         }
                     }
+
+                    if habit.type == .build && habit.targetValue > 1 && !isSkipped {
+                        let target = max(1, habit.targetValue)
+                        let current = log?.progressValue ?? (isCompleted ? target : 0)
+                        let ratio = min(1.0, Double(current) / Double(target))
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.pageGround)
+                                Capsule()
+                                    .fill(Color.cobaltBlue)
+                                    .frame(width: max(0, geo.size.width * CGFloat(ratio)))
+                            }
+                        }
+                        .frame(height: 3)
+                        .padding(.top, 2)
+                    }
                 }
 
-                Spacer()
+                Spacer(minLength: 8)
 
                 // Right: Tabular streak count + direct check-in circle button
                 VStack(spacing: 3) {
@@ -270,6 +301,7 @@ struct HabitRowView: View {
                             Text("\(streakCount)d")
                                 .font(.hostGrotesk(.semibold, size: 11))
                                 .monospacedDigit()
+                                .contentTransition(.numericText())
                                 .foregroundStyle(isCompleted ? Color.cobaltBlue : Color.mutedText)
                         }
                     } else {
@@ -286,7 +318,7 @@ struct HabitRowView: View {
                             isSlip: isSlip
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(AppPillButtonStyle())
                 }
             }
             .padding(.horizontal, 14)
@@ -296,7 +328,17 @@ struct HabitRowView: View {
                 ? Color.red.opacity(0.08)
                 : (isCompleted ? Color.cobaltBlue.opacity(0.08) : Color.cardSurface)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(
+                        (habit.type == .quit && isSlip)
+                        ? Color.negativeRed.opacity(0.32)
+                        : (isCompleted ? Color.cobaltBlue.opacity(0.28) : Color.hairline.opacity(0.6)),
+                        lineWidth: 1
+                    )
+            )
+            .scaleEffect(isPressed ? 0.985 : 1.0)
             .contentShape(Rectangle())
             .offset(x: dragOffset)
             .onTapGesture {
@@ -306,8 +348,15 @@ struct HabitRowView: View {
                     triggerCheckIn()
                 }
             }
+            .onLongPressGesture(minimumDuration: 0.01, pressing: { pressing in
+                guard !reduceMotion else { return }
+                withAnimation(.snappySpring) {
+                    isPressed = pressing
+                }
+            }, perform: {})
             .simultaneousGesture(horizontalSwipeGesture)
         }
+        .sensoryFeedback(.selection, trigger: crossedSwipeThreshold)
         .sensoryFeedback(.impact, trigger: isCompleted || isSlip)
         .contextMenu {
             if let onInspect {

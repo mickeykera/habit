@@ -21,9 +21,11 @@ enum TodayTimeFilter: String, CaseIterable, Identifiable {
 }
 
 struct TodayView: View {
+    var onOpenSettings: (() -> Void)? = nil
     @Environment(\.modelContext) private var modelContext
     @Environment(SupabaseSyncService.self) private var syncService
     @Environment(SubscriptionManager.self) private var subscriptionManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query(filter: #Predicate<Habit> { !$0.isArchived },
            sort: \Habit.sortOrder)
     private var habits: [Habit]
@@ -105,58 +107,138 @@ struct TodayView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Top Bar
-            HStack(alignment: .center) {
-                // Left: Horizontal Status + Time Filter Button
-                Button {
-                    showFilterPopover.toggle()
-                } label: {
-                    let isFiltered = selectedFilter != .all || selectedTimeFilter != .all
-                    let label = isFiltered
-                        ? [selectedFilter == .all ? nil : selectedFilter.rawValue, selectedTimeFilter == .all ? nil : selectedTimeFilter.rawValue].compactMap { $0 }.joined(separator: " · ")
-                        : "All"
-                    HStack(spacing: 4) {
-                        Image(systemName: "line.3.horizontal.decrease")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color.cobaltBlue)
+            // Top Bar (Adaptive iPhone Header — Left Title + Right Action Cluster)
+            let isTodaySelected = Calendar.current.isDateInToday(selectedDate)
+            let isFiltered = selectedFilter != .all || selectedTimeFilter != .all
+            let filterLabel = isFiltered
+                ? [selectedFilter == .all ? nil : selectedFilter.rawValue, selectedTimeFilter == .all ? nil : selectedTimeFilter.rawValue].compactMap { $0 }.joined(separator: " · ")
+                : "All"
 
-                        Text(label)
-                            .font(.hostGrotesk(.medium, size: 13))
+            VStack(spacing: 8) {
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isTodaySelected ? "Today" : selectedDateLabel)
+                            .font(.hostGrotesk(.semibold, size: isTodaySelected ? 26 : 19))
                             .foregroundStyle(Color.primaryText)
                             .lineLimit(1)
 
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color.mutedText)
+                        Text(isTodaySelected ? "\(selectedDateLabel) · \(completedCount) / \(dateScheduledHabits.count)" : "\(completedCount) / \(dateScheduledHabits.count) met")
+                            .font(.hostGrotesk(.medium, size: 12))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                            .foregroundStyle(Color.cobaltBlue)
+                            .lineLimit(1)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(isFiltered ? Color.cobaltBlue.opacity(0.12) : Color.cardSurface)
-                    .clipShape(Capsule())
+
+                    Spacer(minLength: 8)
+
+                    HStack(spacing: 6) {
+                        Button {
+                            withAnimation(reduceMotion ? .none : .snappySpring) {
+                                showFilterPopover.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "line.3.horizontal.decrease")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(Color.cobaltBlue)
+
+                                Text(filterLabel)
+                                    .font(.hostGrotesk(.medium, size: 12))
+                                    .foregroundStyle(Color.primaryText)
+                                    .lineLimit(1)
+
+                                Image(systemName: showFilterPopover ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(Color.mutedText)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background((isFiltered || showFilterPopover) ? Color.cobaltBlue.opacity(0.14) : Color.cardSurface)
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(AppPillButtonStyle())
+
+                        Button {
+                            withAnimation(reduceMotion ? .none : .snappySpring) {
+                                showSearchBar.toggle()
+                                if !showSearchBar { searchQuery = "" }
+                            }
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color.cobaltBlue)
+                                .frame(width: 32, height: 32)
+                                .background((showSearchBar || !searchQuery.isEmpty) ? Color.cobaltBlue.opacity(0.14) : Color.cardSurface)
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(AppPillButtonStyle())
+
+                        Button {
+                            focusTimerHabit = nil
+                            showFocusTimer = true
+                        } label: {
+                            Image(systemName: "timer")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color.cobaltBlue)
+                                .frame(width: 32, height: 32)
+                                .background(Color.cardSurface)
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(AppPillButtonStyle())
+
+                        Button {
+                            onOpenSettings?()
+                        } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(Color.cardSurface)
+                                    .frame(width: 32, height: 32)
+
+                                Text(syncService.isAuthenticated ? syncService.displayName.prefix(1).uppercased() : "●")
+                                    .font(.hostGrotesk(.semibold, size: 12))
+                                    .foregroundStyle(Color.cobaltBlue)
+                            }
+                        }
+                        .buttonStyle(AppPillButtonStyle())
+                    }
                 }
-                .buttonStyle(AppPillButtonStyle())
-                .popover(isPresented: $showFilterPopover, arrowEdge: .top) {
-                    VStack(alignment: .leading, spacing: 12) {
+
+                if showFilterPopover {
+                    VStack(alignment: .leading, spacing: 10) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Status")
-                                .font(.hostGrotesk(.semibold, size: 11))
-                                .foregroundStyle(Color.mutedText)
+                            HStack {
+                                Text("Status")
+                                    .font(.hostGrotesk(.semibold, size: 11))
+                                    .foregroundStyle(Color.mutedText)
+                                Spacer()
+                                if isFiltered {
+                                    Button("Reset") {
+                                        withAnimation(reduceMotion ? .none : .snappySpring) {
+                                            selectedFilter = .all
+                                            selectedTimeFilter = .all
+                                        }
+                                    }
+                                    .font(.hostGrotesk(.semibold, size: 11))
+                                    .foregroundStyle(Color.cobaltBlue)
+                                }
+                            }
 
                             HStack(spacing: 6) {
                                 ForEach([TodayFilter.met, TodayFilter.unmet, TodayFilter.all]) { status in
                                     let isSel = selectedFilter == status
                                     Button {
-                                        withAnimation(.snappySpring) { selectedFilter = status }
+                                        withAnimation(reduceMotion ? .none : .snappySpring) { selectedFilter = status }
                                     } label: {
                                         Text(status.rawValue)
                                             .font(.hostGrotesk(isSel ? .semibold : .medium, size: 12))
                                             .foregroundStyle(isSel ? Color.cobaltLabel : Color.primaryText)
-                                            .padding(.horizontal, 12)
+                                            .frame(maxWidth: .infinity)
                                             .padding(.vertical, 6)
-                                            .background(isSel ? Color.cobaltBlue : Color.cardSurface)
+                                            .background(isSel ? Color.cobaltBlue : Color.pageGround)
                                             .clipShape(Capsule())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(AppPillButtonStyle())
                                 }
                             }
                         }
@@ -173,88 +255,32 @@ struct TodayView: View {
                                     ForEach(TodayTimeFilter.allCases) { tf in
                                         let isSel = selectedTimeFilter == tf
                                         Button {
-                                            withAnimation(.snappySpring) { selectedTimeFilter = tf }
+                                            withAnimation(reduceMotion ? .none : .snappySpring) { selectedTimeFilter = tf }
                                         } label: {
                                             Text(tf.rawValue)
                                                 .font(.hostGrotesk(isSel ? .semibold : .medium, size: 12))
                                                 .foregroundStyle(isSel ? Color.cobaltLabel : Color.primaryText)
-                                                .padding(.horizontal, 11)
+                                                .padding(.horizontal, 12)
                                                 .padding(.vertical, 6)
-                                                .background(isSel ? Color.cobaltBlue : Color.cardSurface)
+                                                .background(isSel ? Color.cobaltBlue : Color.pageGround)
                                                 .clipShape(Capsule())
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(AppPillButtonStyle())
                                     }
                                 }
                             }
                         }
                     }
-                    .padding(14)
-                    .frame(minWidth: 270)
-                    .presentationCompactAdaptation(.popover)
-                }
-
-                Spacer()
-
-                // Center: Today title + selected date
-                let isTodaySelected = Calendar.current.isDateInToday(selectedDate)
-                VStack(spacing: 2) {
-                    Text(isTodaySelected ? "Today" : selectedDateLabel)
-                        .font(.hostGrotesk(.medium, size: isTodaySelected ? 22 : 18))
-                        .foregroundStyle(Color.primaryText)
-
-                    Text(isTodaySelected ? "\(selectedDateLabel) · \(completedCount) / \(dateScheduledHabits.count)" : "\(completedCount) / \(dateScheduledHabits.count)")
-                        .font(.hostGrotesk(.medium, size: 12))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.cobaltBlue)
-                }
-
-                Spacer()
-
-                // Right: Search, Focus Timer & Profile Button
-                HStack(spacing: 6) {
-                    Button {
-                        withAnimation(.snappySpring) {
-                            showSearchBar.toggle()
-                            if !showSearchBar { searchQuery = "" }
-                        }
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color.cobaltBlue)
-                            .frame(width: 34, height: 34)
-                            .background((showSearchBar || !searchQuery.isEmpty) ? Color.cobaltBlue.opacity(0.14) : Color.cardSurface)
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(AppPillButtonStyle())
-
-                    Button {
-                        focusTimerHabit = nil
-                        showFocusTimer = true
-                    } label: {
-                        Image(systemName: "timer")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color.cobaltBlue)
-                            .frame(width: 34, height: 34)
-                            .background(Color.cardSurface)
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(AppPillButtonStyle())
-
-                    ZStack {
-                        Circle()
-                            .fill(Color.cardSurface)
-                            .frame(width: 34, height: 34)
-
-                        Text(syncService.isAuthenticated ? syncService.displayName.prefix(1).uppercased() : "●")
-                            .font(.hostGrotesk(.semibold, size: 13))
-                            .foregroundStyle(Color.cobaltBlue)
-                    }
+                    .padding(12)
+                    .background(Color.cardSurface)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.hairline, lineWidth: 1))
+                    .transition(.scale(scale: 0.96, anchor: .top).combined(with: .opacity))
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 8)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
 
             if showSearchBar {
                 HStack(spacing: 8) {

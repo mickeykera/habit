@@ -51,14 +51,15 @@ struct BannerAdBar: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 52)
-            .background(Color.cardSurface)
+            .frame(height: isAdLoaded ? 50 : 38)
+            .background(Color.cardSurface.opacity(0.95))
             .overlay(
                 Rectangle()
                     .fill(Color.hairline)
                     .frame(height: 0.5),
                 alignment: .bottom
             )
+            .animation(.snappySpring, value: isAdLoaded)
         }
     }
 }

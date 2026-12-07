@@ -73,15 +73,14 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             // Clean Top Bar Header
             HStack {
-                Spacer()
                 Text("Settings")
-                    .font(.hostGrotesk(.medium, size: 22))
+                    .font(.hostGrotesk(.semibold, size: 26))
                     .foregroundStyle(Color.primaryText)
                 Spacer()
             }
             .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 8)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
 
             ScrollView {
                 VStack(spacing: 16) {

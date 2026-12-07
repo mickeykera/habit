@@ -35,6 +35,8 @@ struct ContentView: View {
     @Environment(AdManager.self) private var adManager
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var navTabNamespace
     @State private var selectedTab: AppTab = .today
     @State private var showAddHabitSheet = false
     @State private var showPaywallSheet = false
@@ -61,27 +63,36 @@ struct ContentView: View {
                     .ignoresSafeArea()
 
                 ZStack {
-                    TodayView()
-                        .opacity(selectedTab == .today ? 1 : 0)
-                        .allowsHitTesting(selectedTab == .today)
+                    TodayView(onOpenSettings: {
+                        withAnimation(reduceMotion ? .none : .snappySpring) {
+                            selectedTab = .settings
+                        }
+                    })
+                    .opacity(selectedTab == .today ? 1 : 0)
+                    .scaleEffect(selectedTab == .today ? 1 : 0.985)
+                    .allowsHitTesting(selectedTab == .today)
 
                     CalendarView()
                         .opacity(selectedTab == .calendar ? 1 : 0)
+                        .scaleEffect(selectedTab == .calendar ? 1 : 0.985)
                         .allowsHitTesting(selectedTab == .calendar)
 
                     FriendsView(isActive: selectedTab == .friends)
                         .opacity(selectedTab == .friends ? 1 : 0)
+                        .scaleEffect(selectedTab == .friends ? 1 : 0.985)
                         .allowsHitTesting(selectedTab == .friends)
 
                     ReportView()
                         .opacity(selectedTab == .report ? 1 : 0)
+                        .scaleEffect(selectedTab == .report ? 1 : 0.985)
                         .allowsHitTesting(selectedTab == .report)
 
                     SettingsView()
                         .opacity(selectedTab == .settings ? 1 : 0)
+                        .scaleEffect(selectedTab == .settings ? 1 : 0.985)
                         .allowsHitTesting(selectedTab == .settings)
                 }
-                .animation(.snappySpring, value: selectedTab)
+                .animation(reduceMotion ? .none : .snappySpring, value: selectedTab)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 // Floating Pill Bottom Navigation Bar
@@ -201,6 +212,7 @@ struct ContentView: View {
                             Circle()
                                 .fill(Color.cobaltBlue)
                                 .frame(width: 44, height: 44)
+                                .shadow(color: Color.cobaltBlue.opacity(0.28), radius: 8, y: 3)
 
                             Image(systemName: "plus")
                                 .font(.system(size: 20, weight: .semibold))
@@ -209,17 +221,19 @@ struct ContentView: View {
                     }
                     .buttonStyle(AppPillButtonStyle())
                     .frame(maxWidth: .infinity)
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
                 } else {
                     Button {
-                        withAnimation(.snappySpring) {
+                        withAnimation(reduceMotion ? .none : .snappySpring) {
                             selectedTab = tab
                         }
                     } label: {
                         ZStack {
                             if isSelected {
                                 Capsule()
-                                    .fill(Color.cobaltBlue.opacity(0.12))
+                                    .fill(Color.cobaltBlue.opacity(0.14))
                                     .frame(height: 38)
+                                    .matchedGeometryEffect(id: "activeNavPill", in: navTabNamespace)
                             }
 
                             Image(systemName: tab.icon)
@@ -227,6 +241,7 @@ struct ContentView: View {
                                 .foregroundStyle(
                                     isSelected ? Color.cobaltBlue : Color.secondaryText
                                 )
+                                .scaleEffect(isSelected ? 1.06 : 1.0)
                                 .frame(width: 44, height: 38)
                         }
                     }
@@ -237,12 +252,12 @@ struct ContentView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(Color.cardSurface)
-        .clipShape(Capsule())
+        .background(.ultraThinMaterial, in: Capsule())
         .overlay(
             Capsule()
-                .stroke(Color.hairline, lineWidth: 1)
+                .stroke(Color.hairline.opacity(0.85), lineWidth: 1)
         )
+        .shadow(color: Color.black.opacity(0.09), radius: 14, y: 6)
     }
 }
 
