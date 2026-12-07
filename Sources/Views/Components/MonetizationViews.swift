@@ -327,7 +327,7 @@ private struct TimedHabitAdOverlay: View {
                 VStack(spacing: 12) {
                     Text("SPONSORED")
                         .font(.hostGrotesk(.bold, size: 11))
-                        .foregroundStyle(Color.cobaltBlue)
+                        .foregroundStyle(Color.electricBlueBright)
 
                     Text(mode.isSkippable ? "Unlocking 1 New Habit" : "Unlocking 3 Ad-Free Habits")
                         .font(.hostGrotesk(.bold, size: 22))
@@ -339,24 +339,25 @@ private struct TimedHabitAdOverlay: View {
                         : "Watch the full 30-second ad to add this habit plus your next 2 habits without any ads."
                     )
                     .font(.hostGrotesk(.regular, size: 13))
-                    .foregroundStyle(Color.white.opacity(0.75))
+                    .foregroundStyle(Color.white.opacity(0.78))
                     .multilineTextAlignment(.center)
 
                     ProgressView(
                         value: Double(mode.durationSeconds - secondsLeft),
                         total: Double(mode.durationSeconds)
                     )
-                    .tint(Color.cobaltBlue)
+                    .tint(Color.electricBlueBright)
                     .padding(.top, 8)
 
                     Text(canContinue ? "Unlocked! Tap above to continue." : "\(secondsLeft)s remaining")
                         .font(.hostGrotesk(.medium, size: 12))
                         .monospacedDigit()
-                        .foregroundStyle(Color.white.opacity(0.8))
+                        .foregroundStyle(Color.white.opacity(0.84))
                 }
                 .padding(24)
-                .background(Color.white.opacity(0.08))
+                .background(Color.navyElevated)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.navyTrack, lineWidth: 1))
                 .padding(.horizontal, 20)
 
                 Spacer()
@@ -412,12 +413,12 @@ struct SubscriptionPaywallSheet: View {
                 VStack(spacing: 16) {
                     ZStack {
                         Circle()
-                            .fill(Color.cobaltBlue.opacity(0.12))
+                            .fill(Color.navySurface)
                             .frame(width: 64, height: 64)
 
                         Image(systemName: "crown.fill")
                             .font(.system(size: 28))
-                            .foregroundStyle(Color.cobaltBlue)
+                            .foregroundStyle(Color.electricBlueBright)
                     }
                     .padding(.top, 8)
 

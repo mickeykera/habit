@@ -71,10 +71,14 @@ import com.habittracker.app.service.SupabaseSyncService
 import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
 import com.habittracker.app.theme.CobaltLabel
+import com.habittracker.app.theme.ElectricBlueBright
 import com.habittracker.app.theme.Hairline
 import com.habittracker.app.theme.InverseSurface
 import com.habittracker.app.theme.InverseText
 import com.habittracker.app.theme.MutedText
+import com.habittracker.app.theme.NavyElevated
+import com.habittracker.app.theme.NavySurface
+import com.habittracker.app.theme.NavyTrack
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
 import com.habittracker.app.theme.SecondaryText
@@ -310,7 +314,7 @@ private fun TimedHabitAdOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF141314))
+                .background(NavySurface)
                 .padding(24.dp)
         ) {
             Row(
@@ -371,7 +375,8 @@ private fun TimedHabitAdOverlay(
                     .fillMaxWidth()
                     .align(Alignment.Center)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF201F20))
+                    .background(NavyElevated)
+                    .border(1.dp, NavyTrack, RoundedCornerShape(16.dp))
                     .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -379,7 +384,7 @@ private fun TimedHabitAdOverlay(
                     text = "SPONSORED",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = CobaltBlue
+                    color = ElectricBlueBright
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
@@ -390,7 +395,7 @@ private fun TimedHabitAdOverlay(
                     },
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    color = InverseText
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
@@ -400,7 +405,7 @@ private fun TimedHabitAdOverlay(
                         "Watch the full 30-second ad to add this habit plus your next 2 habits without any ads."
                     },
                     fontSize = 13.sp,
-                    color = Color.White.copy(alpha = 0.75f)
+                    color = InverseText.copy(alpha = 0.78f)
                 )
                 Spacer(modifier = Modifier.height(20.dp))
                 LinearProgressIndicator(
@@ -409,15 +414,15 @@ private fun TimedHabitAdOverlay(
                         .fillMaxWidth()
                         .height(6.dp)
                         .clip(CircleShape),
-                    color = CobaltBlue,
-                    trackColor = Color.White.copy(alpha = 0.16f)
+                    color = ElectricBlueBright,
+                    trackColor = NavyTrack
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = if (canSkipOrClose) "Unlocked! Tap the button above to continue." else "${secondsLeft}s remaining",
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
-                    color = Color.White.copy(alpha = 0.8f)
+                    color = InverseText.copy(alpha = 0.84f)
                 )
             }
         }
@@ -467,8 +472,16 @@ fun SubscriptionPaywallDialog(
         shape = RoundedCornerShape(14.dp),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = CobaltBlue)
-                Spacer(modifier = Modifier.size(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(NavySurface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = ElectricBlueBright, modifier = Modifier.size(18.dp))
+                }
+                Spacer(modifier = Modifier.size(10.dp))
                 Text("HabitTracker Pro", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = PrimaryText)
             }
         },

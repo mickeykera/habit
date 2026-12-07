@@ -115,9 +115,15 @@ struct ContentView: View {
                 ZStack {
                     Color.pageGround.ignoresSafeArea()
                     VStack(spacing: 16) {
-                        Image(systemName: "lock.shield.fill")
-                            .font(.system(size: 38))
-                            .foregroundStyle(Color.cobaltBlue)
+                        ZStack {
+                            Circle()
+                                .fill(Color.navySurface)
+                                .frame(width: 72, height: 72)
+
+                            Image(systemName: "lock.shield.fill")
+                                .font(.system(size: 32))
+                                .foregroundStyle(Color.electricBlueBright)
+                        }
                         Text("SafeLock")
                             .font(.hostGrotesk(.bold, size: 22))
                             .foregroundStyle(Color.primaryText)
@@ -278,7 +284,7 @@ struct ContentView: View {
             Capsule()
                 .stroke(Color.hairline.opacity(0.85), lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.09), radius: 14, y: 6)
+        .shadow(color: Color.navySurface.opacity(0.14), radius: 14, y: 6)
     }
 }
 

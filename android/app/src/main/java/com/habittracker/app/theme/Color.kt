@@ -15,10 +15,10 @@ data class WallpaperOption(
 object WallpaperTheme {
     val options = listOf(
         WallpaperOption("default", "Clean White", Color(0xFFFFFFFF), isPro = false),
-        WallpaperOption("cobalt_mist", "Cobalt Mist", Color(0xFFF0F4FF), isPro = true),
-        WallpaperOption("warm_sand", "Warm Sand", Color(0xFFFAF6EE), isPro = true),
-        WallpaperOption("sage_paper", "Sage Paper", Color(0xFFF2F7F4), isPro = true),
-        WallpaperOption("lavender_haze", "Lavender Haze", Color(0xFFF5F3FF), isPro = true)
+        WallpaperOption("cobalt_mist", "Electric Mist", Color(0xFFEEF4FF), isPro = true),
+        WallpaperOption("ice_frost", "Ice Frost", Color(0xFFF4F8FF), isPro = true),
+        WallpaperOption("sky_tint", "Sky Tint", Color(0xFFE6EEFF), isPro = true),
+        WallpaperOption("navy_veil", "Navy Veil", Color(0xFFEAF0FA), isPro = true)
     )
 
     fun colorFor(id: String): Color =
@@ -32,13 +32,18 @@ fun applyWallpaperTheme(id: String) {
     PageGround = WallpaperTheme.colorFor(id)
 }
 
-val CardSurface = Color(0xFFF7F6F6)
-val PrimaryText = Color(0xFF201F20)
-val SecondaryText = Color(0xFF494949)
-val MutedText = Color(0xFF606060)
-val InverseSurface = Color(0xFF141314)
-val InverseText = Color(0xFFFCFCFD)
-val CobaltBlue = Color(0xFF2E5BFF)
-val CobaltLabel = Color(0xFFFCFCFD)
+val CardSurface = Color(0xFFF2F6FF)
+val PrimaryText = Color(0xFF0A193A)
+val SecondaryText = Color(0xFF33466E)
+val MutedText = Color(0xFF56688F)
+val NavySurface = Color(0xFF0B1A3B)
+val InverseSurface = NavySurface
+val NavyElevated = Color(0xFF132959)
+val NavyTrack = Color(0xFF1F3B73)
+val InverseText = Color(0xFFFFFFFF)
+val ElectricBlue = Color(0xFF0055FF)
+val CobaltBlue = ElectricBlue
+val ElectricBlueBright = Color(0xFF5EA2FF)
+val CobaltLabel = Color(0xFFFFFFFF)
 val NegativeRed = Color(0xFFDC2626)
-val Hairline = Color(0xFFE0E0DF)
+val Hairline = Color(0xFFD4E0F7)

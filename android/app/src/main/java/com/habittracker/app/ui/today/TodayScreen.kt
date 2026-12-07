@@ -87,7 +87,10 @@ import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
 import com.habittracker.app.theme.CobaltLabel
 import com.habittracker.app.theme.Hairline
+import com.habittracker.app.theme.InverseText
 import com.habittracker.app.theme.MutedText
+import com.habittracker.app.theme.NavySurface
+import com.habittracker.app.theme.NavyTrack
 import com.habittracker.app.theme.NegativeRed
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
@@ -634,8 +637,8 @@ fun TodayScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(CobaltBlue.copy(alpha = 0.08f))
-                    .border(1.dp, CobaltBlue.copy(alpha = 0.20f), RoundedCornerShape(10.dp))
+                    .background(NavySurface)
+                    .border(1.dp, NavyTrack, RoundedCornerShape(10.dp))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -646,12 +649,12 @@ fun TodayScreen(
                         text = "All clear for today!",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = CobaltBlue
+                        color = InverseText
                     )
                     Text(
                         text = "$completedCount of ${dateScheduledHabits.size} habits completed cleanly.",
                         fontSize = 12.sp,
-                        color = SecondaryText
+                        color = InverseText.copy(alpha = 0.8f)
                     )
                 }
             }

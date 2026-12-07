@@ -361,19 +361,19 @@ struct TodayView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("All clear for today!")
                             .font(.hostGrotesk(.semibold, size: 14))
-                            .foregroundStyle(Color.cobaltBlue)
+                            .foregroundStyle(Color.inverseText)
 
                         Text("\(completedCount) of \(dateScheduledHabits.count) habits completed cleanly.")
                             .font(.hostGrotesk(.regular, size: 12))
-                            .foregroundStyle(Color.secondaryText)
+                            .foregroundStyle(Color.inverseText.opacity(0.8))
                     }
                     Spacer()
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(Color.cobaltBlue.opacity(0.08))
+                .background(Color.navySurface)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.cobaltBlue.opacity(0.20), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.navyTrack, lineWidth: 1))
                 .padding(.horizontal, 16)
                 .padding(.bottom, 6)
                 .transition(.scale(scale: 0.95).combined(with: .opacity))

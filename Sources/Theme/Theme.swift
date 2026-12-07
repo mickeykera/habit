@@ -5,19 +5,19 @@ import SwiftUI
 enum WallpaperOption: String, CaseIterable, Identifiable {
     case cleanWhite = "default"
     case cobaltMist = "cobalt_mist"
-    case warmSand = "warm_sand"
-    case sagePaper = "sage_paper"
-    case lavenderHaze = "lavender_haze"
+    case iceFrost = "ice_frost"
+    case skyTint = "sky_tint"
+    case navyVeil = "navy_veil"
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
         case .cleanWhite: return "Clean White"
-        case .cobaltMist: return "Cobalt Mist"
-        case .warmSand: return "Warm Sand"
-        case .sagePaper: return "Sage Paper"
-        case .lavenderHaze: return "Lavender Haze"
+        case .cobaltMist: return "Electric Mist"
+        case .iceFrost: return "Ice Frost"
+        case .skyTint: return "Sky Tint"
+        case .navyVeil: return "Navy Veil"
         }
     }
 
@@ -28,41 +28,49 @@ enum WallpaperOption: String, CaseIterable, Identifiable {
     var groundColor: Color {
         switch self {
         case .cleanWhite: return Color(red: 0xFF / 255.0, green: 0xFF / 255.0, blue: 0xFF / 255.0)
-        case .cobaltMist: return Color(red: 0xF0 / 255.0, green: 0xF4 / 255.0, blue: 0xFF / 255.0)
-        case .warmSand: return Color(red: 0xFA / 255.0, green: 0xF6 / 255.0, blue: 0xEE / 255.0)
-        case .sagePaper: return Color(red: 0xF2 / 255.0, green: 0xF7 / 255.0, blue: 0xF4 / 255.0)
-        case .lavenderHaze: return Color(red: 0xF5 / 255.0, green: 0xF3 / 255.0, blue: 0xFF / 255.0)
+        case .cobaltMist: return Color(red: 0xEE / 255.0, green: 0xF4 / 255.0, blue: 0xFF / 255.0)
+        case .iceFrost: return Color(red: 0xF4 / 255.0, green: 0xF8 / 255.0, blue: 0xFF / 255.0)
+        case .skyTint: return Color(red: 0xE6 / 255.0, green: 0xEE / 255.0, blue: 0xFF / 255.0)
+        case .navyVeil: return Color(red: 0xEA / 255.0, green: 0xF0 / 255.0, blue: 0xFA / 255.0)
         }
     }
 }
 
 extension Color {
-    /// Dynamic page background (#FFFFFF by default, Pro wallpapers supported)
+    /// Dynamic page background (#FFFFFF by default, Navy/White/Blue wallpapers supported)
     static var pageGround: Color {
         let key = UserDefaults.standard.string(forKey: "wallpaperTheme") ?? "default"
         return (WallpaperOption(rawValue: key) ?? .cleanWhite).groundColor
     }
-    /// Flat neutral card / alternate surface (#F7F6F6)
-    static let cardSurface = Color(red: 0xF7 / 255.0, green: 0xF6 / 255.0, blue: 0xF6 / 255.0)
-    /// Primary text (#201F20)
-    static let primaryText = Color(red: 0x20 / 255.0, green: 0x1F / 255.0, blue: 0x20 / 255.0)
-    /// Secondary text (#494949)
-    static let secondaryText = Color(red: 0x49 / 255.0, green: 0x49 / 255.0, blue: 0x49 / 255.0)
-    /// Muted text (#606060)
-    static let mutedText = Color(red: 0x60 / 255.0, green: 0x60 / 255.0, blue: 0x60 / 255.0)
-    /// Inverse surface for active dark badges/chips (#141314)
-    static let inverseSurface = Color(red: 0x14 / 255.0, green: 0x13 / 255.0, blue: 0x14 / 255.0)
-    /// Inverse text on dark surface (#FCFCFD)
-    static let inverseText = Color(red: 0xFC / 255.0, green: 0xFC / 255.0, blue: 0xFD / 255.0)
-    /// Brand & primary action accent Electric Royal Blue (#2E5BFF)
-    static let cobaltBlue = Color(red: 0x2E / 255.0, green: 0x5B / 255.0, blue: 0xFF / 255.0)
-    static let royalBlue = Color(red: 0x2E / 255.0, green: 0x5B / 255.0, blue: 0xFF / 255.0)
-    /// Label on royal blue accent (#FCFCFD)
-    static let cobaltLabel = Color(red: 0xFC / 255.0, green: 0xFC / 255.0, blue: 0xFD / 255.0)
+    /// Ice-white card surface (#F2F6FF)
+    static let cardSurface = Color(red: 0xF2 / 255.0, green: 0xF6 / 255.0, blue: 0xFF / 255.0)
+    /// Deep Navy primary ink (#0A193A)
+    static let primaryText = Color(red: 0x0A / 255.0, green: 0x19 / 255.0, blue: 0x3A / 255.0)
+    /// Slate Navy secondary text (#33466E)
+    static let secondaryText = Color(red: 0x33 / 255.0, green: 0x46 / 255.0, blue: 0x6E / 255.0)
+    /// Muted Navy caption/meta text (#56688F)
+    static let mutedText = Color(red: 0x56 / 255.0, green: 0x68 / 255.0, blue: 0x8F / 255.0)
+    /// Rich Deep Navy surface for hero cards, badges & dark overlays (#0B1A3B)
+    static let navySurface = Color(red: 0x0B / 255.0, green: 0x1A / 255.0, blue: 0x3B / 255.0)
+    static let inverseSurface = navySurface
+    /// Elevated Navy surface inside dark Navy containers (#132959)
+    static let navyElevated = Color(red: 0x13 / 255.0, green: 0x29 / 255.0, blue: 0x59 / 255.0)
+    /// Subtle Navy track inside dark Navy containers (#1F3B73)
+    static let navyTrack = Color(red: 0x1F / 255.0, green: 0x3B / 255.0, blue: 0x73 / 255.0)
+    /// Crisp White text on Navy surfaces (#FFFFFF)
+    static let inverseText = Color(red: 0xFF / 255.0, green: 0xFF / 255.0, blue: 0xFF / 255.0)
+    /// Vibrant Electric Blue primary accent (#0055FF)
+    static let electricBlue = Color(red: 0x00 / 255.0, green: 0x55 / 255.0, blue: 0xFF / 255.0)
+    static let cobaltBlue = electricBlue
+    static let royalBlue = electricBlue
+    /// Luminous Electric Blue for dark Navy surfaces (#5EA2FF)
+    static let electricBlueBright = Color(red: 0x5E / 255.0, green: 0xA2 / 255.0, blue: 0xFF / 255.0)
+    /// Crisp White label on Electric Blue accent (#FFFFFF)
+    static let cobaltLabel = Color(red: 0xFF / 255.0, green: 0xFF / 255.0, blue: 0xFF / 255.0)
     /// Negative / slip red (#DC2626)
     static let negativeRed = Color(red: 0xDC / 255.0, green: 0x26 / 255.0, blue: 0x26 / 255.0)
-    /// Subtle hairline for controls/inputs (#E0E0DF)
-    static let hairline = Color(red: 0xE0 / 255.0, green: 0xE0 / 255.0, blue: 0xDF / 255.0)
+    /// Navy-tinted subtle hairline border (#D4E0F7)
+    static let hairline = Color(red: 0xD4 / 255.0, green: 0xE0 / 255.0, blue: 0xF7 / 255.0)
 
     init(hex: String) {
         let clean = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
@@ -98,7 +106,12 @@ extension ShapeStyle where Self == Color {
     static var secondaryText: Color { Color.secondaryText }
     static var mutedText: Color { Color.mutedText }
     static var inverseSurface: Color { Color.inverseSurface }
+    static var navySurface: Color { Color.navySurface }
+    static var navyElevated: Color { Color.navyElevated }
+    static var navyTrack: Color { Color.navyTrack }
     static var inverseText: Color { Color.inverseText }
+    static var electricBlue: Color { Color.electricBlue }
+    static var electricBlueBright: Color { Color.electricBlueBright }
     static var cobaltBlue: Color { Color.cobaltBlue }
     static var royalBlue: Color { Color.royalBlue }
     static var cobaltLabel: Color { Color.cobaltLabel }

@@ -79,9 +79,11 @@ import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
 import com.habittracker.app.theme.CobaltEnamelBrush
 import com.habittracker.app.theme.CobaltLabel
+import com.habittracker.app.theme.ElectricBlueBright
 import com.habittracker.app.theme.Hairline
 import com.habittracker.app.theme.HabitTrackerTheme
 import com.habittracker.app.theme.MutedText
+import com.habittracker.app.theme.NavySurface
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.ReverseBevel
 import com.habittracker.app.theme.SecondaryText
@@ -437,7 +439,15 @@ fun MainScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Default.Lock, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(36.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .background(NavySurface),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Lock, contentDescription = null, tint = ElectricBlueBright, modifier = Modifier.size(32.dp))
+                    }
                     Text("SafeLock", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = com.habittracker.app.theme.PrimaryText)
                     Text("Enter your 4-digit PIN to unlock HabitTracker", fontSize = 13.sp, color = MutedText)
                     OutlinedTextField(

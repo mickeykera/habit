@@ -60,26 +60,27 @@ struct HabitWidgetProvider: TimelineProvider {
 struct HabitTrackerWidgetEntryView: View {
     var entry: HabitWidgetProvider.Entry
 
-    private let cobalt = Color(red: 0x2E / 255.0, green: 0x5B / 255.0, blue: 0xFF / 255.0)
-    private let cardSurface = Color(red: 0xF0 / 255.0, green: 0xF4 / 255.0, blue: 0xFF / 255.0)
-    private let primaryText = Color(red: 0x20 / 255.0, green: 0x1F / 255.0, blue: 0x20 / 255.0)
-    private let mutedText = Color(red: 0x60 / 255.0, green: 0x60 / 255.0, blue: 0x60 / 255.0)
+    private let electricBlue = Color(red: 0x00 / 255.0, green: 0x55 / 255.0, blue: 0xFF / 255.0)
+    private let cardSurface = Color(red: 0xF2 / 255.0, green: 0xF6 / 255.0, blue: 0xFF / 255.0)
+    private let navySurface = Color(red: 0x0B / 255.0, green: 0x1A / 255.0, blue: 0x3B / 255.0)
+    private let primaryText = Color(red: 0x0A / 255.0, green: 0x19 / 255.0, blue: 0x3A / 255.0)
+    private let mutedText = Color(red: 0x56 / 255.0, green: 0x68 / 255.0, blue: 0x8F / 255.0)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("HabitTracker")
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(cobalt)
+                    .foregroundStyle(navySurface)
 
                 Spacer()
 
                 Text("\(entry.snapshot.completed)/\(entry.snapshot.total)")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(cobalt)
+                    .foregroundStyle(.white)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(cardSurface)
+                    .background(electricBlue)
                     .clipShape(Capsule())
             }
 
