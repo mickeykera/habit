@@ -216,7 +216,13 @@ fun TodayScreen(
 
     val checkInMethod = prefs.getString("check_in_method", "tap") ?: "tap"
 
-    fun toggleHabitCompletion(habit: Habit, log: HabitLog?, isDone: Boolean, isSlip: Boolean) {
+    fun toggleHabitCompletion(
+        habit: Habit,
+        log: HabitLog?,
+        isDone: Boolean,
+        isSlip: Boolean,
+        completeWhole: Boolean = false
+    ) {
         scope.launch {
             val isQuit = habit.habitType == HabitType.QUIT
             val target = maxOf(1, habit.targetValue)
@@ -236,7 +242,7 @@ fun TodayScreen(
                     newProgress = 0
                     willComplete = false
                 } else {
-                    newProgress = currentProgress + 1
+                    newProgress = if (completeWhole) target else minOf(target, currentProgress + 1)
                     willComplete = newProgress >= target
                 }
                 willSlip = false
@@ -757,7 +763,7 @@ fun TodayScreen(
                                         },
                                         onDragEnd = {
                                             if (kotlin.math.abs(dragOffsetX) >= 80f) {
-                                                toggleHabitCompletion(habit, log, isDone, isSlip)
+                                                toggleHabitCompletion(habit, log, isDone, isSlip, completeWhole = true)
                                             }
                                             dragOffsetX = 0f
                                         },

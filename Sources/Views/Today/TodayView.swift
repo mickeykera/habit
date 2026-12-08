@@ -408,6 +408,9 @@ struct TodayView: View {
                                 onToggle: {
                                     toggleCompletion(for: habit)
                                 },
+                                onCompleteWhole: {
+                                    toggleCompletion(for: habit, completeWhole: true)
+                                },
                                 onSlip: habit.type == .quit ? {
                                     markSlip(for: habit)
                                 } : nil,
@@ -547,7 +550,7 @@ struct TodayView: View {
         }
     }
 
-    private func toggleCompletion(for habit: Habit) {
+    private func toggleCompletion(for habit: Habit, completeWhole: Bool = false) {
         let existing = logFor(habit: habit)
         let isCurrentlyDone = existing?.isCompleted ?? false
         let target = max(1, habit.targetValue)
@@ -557,16 +560,20 @@ struct TodayView: View {
                     if existing.isCompleted {
                         existing.progressValue = 0
                         existing.isCompleted = false
+                        existing.isSkipped = false
                     } else {
-                        existing.progressValue += 1
+                        existing.progressValue = completeWhole ? target : min(target, existing.progressValue + 1)
                         existing.isCompleted = existing.progressValue >= target
+                        existing.isSkipped = false
                     }
                 } else {
+                    let initialProgress = completeWhole ? target : 1
                     let newLog = HabitLog(
                         date: selectedDate,
-                        isCompleted: 1 >= target,
+                        isCompleted: initialProgress >= target,
                         isSlip: false,
-                        progressValue: 1,
+                        isSkipped: false,
+                        progressValue: initialProgress,
                         habit: habit
                     )
                     modelContext.insert(newLog)

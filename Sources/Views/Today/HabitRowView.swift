@@ -7,6 +7,7 @@ struct HabitRowView: View {
     var checkInMethod: String = "tap"
     var isSubscribed: Bool = false
     let onToggle: () -> Void
+    var onCompleteWhole: (() -> Void)? = nil
     var onSlip: (() -> Void)?
     var onSkip: (() -> Void)?
     var onInspect: (() -> Void)? = nil
@@ -49,6 +50,14 @@ struct HabitRowView: View {
         }
     }
 
+    private func triggerSwipeCheckIn() {
+        if habit.type == .quit, let onSlip {
+            onSlip()
+        } else {
+            (onCompleteWhole ?? onToggle)()
+        }
+    }
+
     private var horizontalSwipeGesture: some Gesture {
         DragGesture(minimumDistance: 12, coordinateSpace: .local)
             .onChanged { value in
@@ -66,7 +75,7 @@ struct HabitRowView: View {
             }
             .onEnded { value in
                 if isHorizontalSwipeLocked == true && abs(value.translation.width) >= 52 {
-                    triggerCheckIn()
+                    triggerSwipeCheckIn()
                 }
                 isHorizontalSwipeLocked = nil
                 withAnimation(reduceMotion ? .none : .snappySpring) {
