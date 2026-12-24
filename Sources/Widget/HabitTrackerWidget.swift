@@ -23,7 +23,7 @@ struct HabitWidgetEntry: TimelineEntry {
 
 struct HabitWidgetProvider: TimelineProvider {
     private static let suiteName = "group.com.legacy.HabitTracker"
-    private static let snapshotKey = "habit_widget_snapshot_json"
+    private static let snapshotKey = "habit_widget_days_json"
 
     func placeholder(in context: Context) -> HabitWidgetEntry {
         HabitWidgetEntry(
@@ -38,22 +38,34 @@ struct HabitWidgetProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping @Sendable (HabitWidgetEntry) -> Void) {
-        completion(HabitWidgetEntry(date: .now, snapshot: loadSnapshot()))
+        completion(HabitWidgetEntry(date: .now, snapshot: loadSnapshot(for: .now)))
     }
 
     func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<HabitWidgetEntry>) -> Void) {
-        let entry = HabitWidgetEntry(date: .now, snapshot: loadSnapshot())
-        let nextRefresh = Calendar.current.date(byAdding: .minute, value: 30, to: .now) ?? .now.addingTimeInterval(1800)
-        completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+        // One entry now and one at each coming midnight; the app reloads the timeline on every change
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        var entries = [HabitWidgetEntry(date: .now, snapshot: loadSnapshot(for: .now))]
+        for offset in 1..<7 {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
+            entries.append(HabitWidgetEntry(date: day, snapshot: loadSnapshot(for: day)))
+        }
+        completion(Timeline(entries: entries, policy: .atEnd))
     }
 
-    private func loadSnapshot() -> HabitWidgetSnapshot {
+    private func loadSnapshot(for date: Date) -> HabitWidgetSnapshot {
         let defaults = UserDefaults(suiteName: Self.suiteName) ?? UserDefaults.standard
         guard let data = defaults.data(forKey: Self.snapshotKey),
-              let decoded = try? JSONDecoder().decode(HabitWidgetSnapshot.self, from: data) else {
+              let days = try? JSONDecoder().decode([String: HabitWidgetSnapshot].self, from: data) else {
             return .empty
         }
-        return decoded
+        return days[Self.dayKey(for: date)] ?? .empty
+    }
+
+    /// Same `yyyy-MM-dd` key the app writes (see `DayKey`).
+    private static func dayKey(for date: Date) -> String {
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 }
 

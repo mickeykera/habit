@@ -51,6 +51,16 @@ AS $$
     );
 $$;
 
+-- Created before the profiles policy below, which refers to it (see section 2 for its own policies)
+CREATE TABLE IF NOT EXISTS friend_connections (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id_a UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    user_id_b UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(user_id_a, user_id_b),
+    CHECK (user_id_a < user_id_b)  -- enforce canonical ordering: smaller UUID first
+);
+
 ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
 
 -- Users can read their own profile OR profiles of connected friends (prevents public email scraping)
@@ -77,7 +87,7 @@ AS $$
     WHERE UPPER(TRIM(friend_code)) = UPPER(TRIM(target_code))
     LIMIT 1;
 $$;
-REVOKE ALL ON FUNCTION lookup_friend_by_code(TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION lookup_friend_by_code(TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION lookup_friend_by_code(TEXT) TO authenticated;
 
 -- Users can only insert their own profile
@@ -310,14 +320,7 @@ CREATE INDEX IF NOT EXISTS idx_profiles_friend_code ON profiles(friend_code);
 -- 2. FRIEND CONNECTIONS (bidirectional, canonical ordering)
 -- ============================================================
 
-CREATE TABLE IF NOT EXISTS friend_connections (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id_a UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    user_id_b UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE(user_id_a, user_id_b),
-    CHECK (user_id_a < user_id_b)  -- enforce canonical ordering: smaller UUID first
-);
+-- (table created above, before the profiles policy that reads it)
 
 ALTER TABLE friend_connections ENABLE ROW LEVEL SECURITY;
 
@@ -414,6 +417,9 @@ CREATE TABLE IF NOT EXISTS habits (
 ALTER TABLE habits ADD COLUMN IF NOT EXISTS reminder_hour INT;
 ALTER TABLE habits ADD COLUMN IF NOT EXISTS reminder_minute INT;
 ALTER TABLE habits ADD COLUMN IF NOT EXISTS reminder_times TEXT;
+-- Icon, target, group, tags, schedule mode, dates… NULL = not sent by any device yet.
+-- The keys are defined in CloudMerge.kt (Android) and CloudDetails.swift (iOS).
+ALTER TABLE habits ADD COLUMN IF NOT EXISTS details JSONB;
 
 ALTER TABLE habits ENABLE ROW LEVEL SECURITY;
 
@@ -435,6 +441,45 @@ CREATE POLICY "habits_delete" ON habits
 
 CREATE INDEX IF NOT EXISTS idx_habits_user_id ON habits(user_id);
 
+-- Remembers deleted habits, so other devices delete them too instead of uploading them again.
+CREATE TABLE IF NOT EXISTS deleted_habits (
+    habit_id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE deleted_habits ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "deleted_habits_select" ON deleted_habits;
+CREATE POLICY "deleted_habits_select" ON deleted_habits
+    FOR SELECT USING (auth.uid() = user_id);
+
+CREATE INDEX IF NOT EXISTS idx_deleted_habits_user_id ON deleted_habits(user_id);
+
+-- Only this trigger writes to deleted_habits; the apps can just read their own rows.
+CREATE OR REPLACE FUNCTION track_deleted_habit()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        -- Restored from a backup, or edited on another device after the deletion
+        DELETE FROM deleted_habits WHERE habit_id = NEW.id AND user_id = NEW.user_id;
+    ELSIF EXISTS (SELECT 1 FROM auth.users WHERE id = OLD.user_id) THEN
+        INSERT INTO deleted_habits (habit_id, user_id) VALUES (OLD.id, OLD.user_id)
+        ON CONFLICT (habit_id) DO UPDATE SET user_id = EXCLUDED.user_id, deleted_at = NOW();
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS habits_track_deleted ON habits;
+CREATE TRIGGER habits_track_deleted
+    AFTER INSERT OR DELETE ON habits
+    FOR EACH ROW EXECUTE FUNCTION track_deleted_habit();
+
 -- ============================================================
 -- 5. HABIT LOGS (Automatic Cloud Storage for Habit Completions)
 -- ============================================================
@@ -449,6 +494,11 @@ CREATE TABLE IF NOT EXISTS habit_logs (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(habit_id, date)
 );
+
+-- NULL = not sent by any device yet
+ALTER TABLE habit_logs ADD COLUMN IF NOT EXISTS is_skipped BOOLEAN;
+ALTER TABLE habit_logs ADD COLUMN IF NOT EXISTS progress_value INT;
+ALTER TABLE habit_logs ADD COLUMN IF NOT EXISTS memo TEXT;
 
 ALTER TABLE habit_logs ENABLE ROW LEVEL SECURITY;
 
@@ -540,6 +590,11 @@ CREATE POLICY "user_preferences_delete" ON user_preferences
 -- SCHEMA & ROLE GRANTS (prevent "permission denied for table profiles")
 -- ============================================================
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+-- Admin helpers are for the SQL Editor only. Functions are callable by every API client by default,
+-- which would let anyone make themselves an admin.
+REVOKE ALL ON FUNCTION grant_pro(TEXT, INT, TEXT) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION revoke_pro(TEXT) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION make_admin(TEXT) FROM PUBLIC, anon, authenticated;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated, service_role;
 REVOKE ALL ON TABLE profiles FROM anon;
@@ -548,6 +603,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE pro_grants TO authenticated;
 GRANT SELECT, INSERT, DELETE ON TABLE friend_connections TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE daily_stats TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE habits TO authenticated;
+GRANT SELECT ON TABLE deleted_habits TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE habit_logs TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE daily_moods TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE user_preferences TO authenticated;

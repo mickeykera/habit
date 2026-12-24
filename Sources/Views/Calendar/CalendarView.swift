@@ -199,7 +199,8 @@ struct CalendarView: View {
 
     // MARK: - Monthly Calendar Card
     private var monthlyCalendarCard: some View {
-        VStack(spacing: 12) {
+        let evaluators = dayEvaluators
+        return VStack(spacing: 12) {
             // Header: < 11/2026 >
             HStack {
                 Button {
@@ -236,7 +237,7 @@ struct CalendarView: View {
 
             // Weekday Header M T W T F S S
             HStack(spacing: 0) {
-                ForEach(weekdaySymbols, id: \.self) { symbol in
+                ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
                     Text(symbol)
                         .font(.hostGrotesk(.medium, size: 12))
                         .foregroundStyle(Color.mutedText)
@@ -251,7 +252,7 @@ struct CalendarView: View {
                     let isCurrentMonth = calendar.isDate(date, equalTo: selectedMonth, toGranularity: .month)
                     let isToday = calendar.isDateInToday(date)
                     let isSelected = calendar.isDate(date, inSameDayAs: selectedDay)
-                    let rate = completionRate(for: date)
+                    let rate = isCurrentMonth ? CompletionTally(evaluators, on: [date]).rate : 0
 
                     DayCellView(
                         date: date,
@@ -378,17 +379,13 @@ struct CalendarView: View {
 
     // MARK: - Done Today Card
     private var doneTodayCard: some View {
-        let start = calendar.startOfDay(for: selectedDay)
-        let completedHabitsForSelectedDay = filteredHabits.filter { habit in
-            habit.isScheduled(on: selectedDay) && isHabitCompleted(habit, on: selectedDay)
-        }
-        let slippedHabitsForSelectedDay = filteredHabits.filter { habit in
-            habit.type == .quit && habit.logs.contains { calendar.isDate($0.date, inSameDayAs: start) && $0.isSlip }
-        }
+        let evaluators = dayEvaluators
+        let completedHabitsForSelectedDay = evaluators.filter { $0.status(on: selectedDay) == .completed }.map(\.habit)
+        let slippedHabitsForSelectedDay = evaluators.filter { $0.status(on: selectedDay) == .slipped }.map(\.habit)
 
         return VStack(spacing: 12) {
             HStack {
-                Text("Done Today")
+                Text(doneCardTitle)
                     .font(.hostGrotesk(.medium, size: 16))
                     .foregroundStyle(Color.primaryText)
 
@@ -475,17 +472,15 @@ struct CalendarView: View {
 
     // MARK: - Helpers
 
-    private func isHabitCompleted(_ habit: Habit, on date: Date) -> Bool {
-        let start = calendar.startOfDay(for: date)
-        let log = habit.logs.first { calendar.isDate($0.date, inSameDayAs: start) }
-        if habit.type == .quit {
-            if log?.isSlip == true { return false }
-            let createdDay = calendar.startOfDay(for: habit.createdAt)
-            if start < createdDay && log == nil { return false }
-            if start > calendar.startOfDay(for: .now) { return false }
-            return true
-        }
-        return log?.isCompleted == true
+    private var dayEvaluators: [HabitDayEvaluator] {
+        filteredHabits.map { HabitDayEvaluator(habit: $0, logs: $0.logs) }
+    }
+
+    private var doneCardTitle: String {
+        if calendar.isDateInToday(selectedDay) { return "Done Today" }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMM d"
+        return "Done on \(formatter.string(from: selectedDay))"
     }
 
     private var monthHeaderTitle: String {
@@ -502,14 +497,6 @@ struct CalendarView: View {
         }
     }
 
-    private func completionRate(for date: Date) -> Double {
-        let scheduled = filteredHabits.filter { $0.isScheduled(on: date) }
-        guard !scheduled.isEmpty else { return 0 }
-
-        let done = scheduled.filter { isHabitCompleted($0, on: date) }.count
-        return Double(done) / Double(scheduled.count)
-    }
-
     private struct CalendarComputedStats {
         let monthlyRate: Double
         let overallRate: Double
@@ -524,51 +511,39 @@ struct CalendarView: View {
             return CalendarComputedStats(monthlyRate: 0, overallRate: 0, bestStreak: 0, perfectDays: 0, habitsDone: 0, dailyAverage: 0)
         }
 
-        var totalScheduled = 0
-        var totalDone = 0
-        var perfectDaysCount = 0
+        let evaluators = dayEvaluators
+        let today = calendar.startOfDay(for: .now)
+        let firstTracked = evaluators.map(\.trackingStart).min() ?? today
 
-        var date = monthInterval.start
-        while date < monthInterval.end {
-            let scheduled = filteredHabits.filter { $0.isScheduled(on: date) }
+        let monthDates = dates(from: monthInterval.start, before: monthInterval.end)
+        let dailyTallies = monthDates.map { CompletionTally(evaluators, on: [$0]) }
+        let monthTally = dailyTallies.reduce(CompletionTally(), +)
 
-            if !scheduled.isEmpty {
-                totalScheduled += scheduled.count
-                let completedOnDay = scheduled.filter { isHabitCompleted($0, on: date) }.count
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) ?? today
+        let overallTally = CompletionTally(evaluators, on: dates(from: firstTracked, before: tomorrow))
 
-                totalDone += completedOnDay
-                if completedOnDay == scheduled.count {
-                    perfectDaysCount += 1
-                }
-            }
-            date = calendar.date(byAdding: .day, value: 1, to: date) ?? monthInterval.end
-        }
-
-        let mRate = totalScheduled > 0 ? Double(totalDone) / Double(totalScheduled) : 0
-
-        var maxStreak = 0
-        for habit in filteredHabits {
-            let streak = StreakCalculator.currentStreak(for: habit, asOf: Date.now, logs: habit.logs)
-            if streak > maxStreak { maxStreak = streak }
-        }
-
-        let daysInMonth = calendar.range(of: .day, in: .month, for: selectedMonth)?.count ?? 30
-        let avg = Double(totalDone) / Double(max(1, daysInMonth))
-
-        let allLogs = filteredHabits.flatMap { $0.logs }
-        let overallDone = filteredHabits.reduce(0) { sum, habit in
-            sum + habit.logs.filter { habit.type == .quit ? !$0.isSlip : $0.isCompleted }.count
-        }
-        let oRate = allLogs.isEmpty ? mRate : Double(overallDone) / Double(max(1, allLogs.count))
+        // Average over the days of this month that were actually tracked, not the ones still ahead
+        let trackedDays = monthDates.filter { $0 >= firstTracked && $0 <= today }.count
 
         return CalendarComputedStats(
-            monthlyRate: mRate,
-            overallRate: oRate,
-            bestStreak: maxStreak,
-            perfectDays: perfectDaysCount,
-            habitsDone: totalDone,
-            dailyAverage: avg
+            monthlyRate: monthTally.rate,
+            overallRate: overallTally.rate,
+            bestStreak: filteredHabits.map { StreakCalculator.bestStreak(for: $0, asOf: .now, logs: $0.logs) }.max() ?? 0,
+            perfectDays: dailyTallies.filter(\.isPerfect).count,
+            habitsDone: monthTally.done,
+            dailyAverage: Double(monthTally.done) / Double(max(1, trackedDays))
         )
+    }
+
+    private func dates(from start: Date, before end: Date) -> [Date] {
+        var result: [Date] = []
+        var cursor = start
+        while cursor < end {
+            result.append(cursor)
+            guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+            cursor = calendar.startOfDay(for: next)
+        }
+        return result
     }
 }
 

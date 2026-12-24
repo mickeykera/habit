@@ -14,9 +14,7 @@ import com.habittracker.app.data.HabitType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -60,7 +58,8 @@ class HabitWidgetProvider : AppWidgetProvider() {
             val dateTitle = today.format(DateTimeFormatter.ofPattern("EEE, MMM dd", Locale.getDefault()))
 
             val dao = AppDatabase.getInstance(context).habitDao()
-            val activeHabits = dao.getAllHabits().filter { !it.isArchived && it.isScheduledOnDate(today) }
+            val allActive = dao.getAllHabits().filter { !it.isArchived }
+            val activeHabits = allActive.filter { it.isScheduledOnDate(today) }
             val logs = dao.getLogsInRange(todayStr, todayStr).associateBy { it.habitId }
 
             var completedCount = 0
@@ -68,11 +67,9 @@ class HabitWidgetProvider : AppWidgetProvider() {
 
             for (habit in activeHabits) {
                 val log = logs[habit.id]
-                val createdDate = Instant.ofEpochMilli(habit.createdAt)
-                    .atZone(ZoneId.systemDefault())
-                    .toLocalDate()
-                val isDone = if (habit.habitType == HabitType.QUIT) {
-                    log?.isSlip != true && !today.isBefore(createdDate)
+                val isSkipped = log?.isSkipped == true
+                val isDone = !isSkipped && if (habit.habitType == HabitType.QUIT) {
+                    log?.isSlip != true
                 } else {
                     log?.isCompleted == true
                 }
@@ -83,6 +80,8 @@ class HabitWidgetProvider : AppWidgetProvider() {
                         "✕"
                     } else if (isDone) {
                         "✓"
+                    } else if (isSkipped) {
+                        "»"
                     } else {
                         "○"
                     }
@@ -90,11 +89,13 @@ class HabitWidgetProvider : AppWidgetProvider() {
                 }
             }
 
-            val summaryText = "${completedCount}/${activeHabits.size} today"
-            val listText = if (lines.isEmpty()) {
-                "Tap to add your first habit"
-            } else {
-                lines.joinToString("\n")
+            // Skipped habits don't count for or against the day
+            val countedHabits = activeHabits.count { logs[it.id]?.isSkipped != true }
+            val summaryText = "$completedCount/$countedHabits today"
+            val listText = when {
+                allActive.isEmpty() -> "Tap to add your first habit"
+                lines.isEmpty() -> "Nothing scheduled today"
+                else -> lines.joinToString("\n")
             }
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {

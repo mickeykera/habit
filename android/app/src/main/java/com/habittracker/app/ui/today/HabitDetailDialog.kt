@@ -1,5 +1,7 @@
 package com.habittracker.app.ui.today
 
+import com.habittracker.app.domain.HabitDayEvaluator
+import com.habittracker.app.domain.DayStatus
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -90,9 +92,7 @@ fun HabitDetailDialog(
     val recentNotes = remember(logs) {
         logs.filter { it.memo.isNotBlank() }.sortedByDescending { it.dateString }.take(5)
     }
-    val createdDate = remember(habit.createdAt) {
-        Instant.ofEpochMilli(habit.createdAt).atZone(ZoneId.systemDefault()).toLocalDate()
-    }
+    val days30 = remember(habit, logs) { HabitDayEvaluator(habit, logs, today) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -166,18 +166,12 @@ fun HabitDetailDialog(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 rowDays.forEach { d ->
-                                    val log = logsByDate[d.toString()]
-                                    val scheduled = habit.isScheduledOnDate(d)
-                                    val color = when {
-                                        !scheduled -> PageGround
-                                        habit.habitType == HabitType.QUIT -> when {
-                                            log?.isSlip == true -> NegativeRed
-                                            d.isBefore(createdDate) && log == null -> PageGround
-                                            else -> CobaltBlue
-                                        }
-                                        log?.isCompleted == true -> CobaltBlue
-                                        log?.isSkipped == true -> Color(0xFFF59E0B)
-                                        else -> Hairline.copy(alpha = 0.7f)
+                                    val color = when (days30.statusOn(d)) {
+                                        DayStatus.COMPLETED -> CobaltBlue
+                                        DayStatus.SLIPPED -> NegativeRed
+                                        DayStatus.SKIPPED -> Color(0xFFF59E0B)
+                                        DayStatus.MISSED -> Hairline.copy(alpha = 0.7f)
+                                        DayStatus.NOT_SCHEDULED -> PageGround
                                     }
                                     Box(
                                         modifier = Modifier

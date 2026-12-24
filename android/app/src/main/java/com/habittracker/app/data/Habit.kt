@@ -89,13 +89,6 @@ data class Habit(
         return tags.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
 
-    fun isScheduledOn(zeroBasedWeekday: Int): Boolean {
-        if (taskDaysMode == "everyday" || taskDaysMode == "times_per_week") return true
-        if (taskDaysMode == "month_days") return true
-        val days = getScheduleDayList()
-        return days.isEmpty() || days.contains(zeroBasedWeekday)
-    }
-
     fun isScheduledOnDate(date: LocalDate): Boolean {
         val start = startDateString.takeIf { it.isNotBlank() }?.let {
             runCatching { LocalDate.parse(it) }.getOrNull()

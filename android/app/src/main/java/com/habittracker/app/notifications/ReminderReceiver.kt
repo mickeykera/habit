@@ -1,5 +1,6 @@
 package com.habittracker.app.notifications
 
+import com.habittracker.app.data.HabitType
 import android.Manifest
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -31,7 +32,6 @@ class ReminderReceiver : BroadcastReceiver() {
                 val dao = AppDatabase.getInstance(appContext).habitDao()
                 val today = LocalDate.now()
                 val todayString = today.toString()
-                val zeroBasedWeekday = today.dayOfWeek.value % 7
 
                 when (intent.action) {
                     ReminderScheduler.ACTION_HABIT_REMINDER -> {
@@ -52,7 +52,8 @@ class ReminderReceiver : BroadcastReceiver() {
 
                         if (habit.isScheduledOnDate(today)) {
                             val log = dao.getLog(habit.id, todayString)
-                            if (log?.isCompleted != true) {
+                            // Nothing left to remind about once it's done, skipped or slipped
+                            if (log == null || !(log.isCompleted || log.isSkipped || log.isSlip)) {
                                 val notifKey = "${habit.id}_${slotHour}_${slotMinute}"
                                 val channelId = ReminderScheduler.resolveChannelId(appContext, habit.reminderRingtoneUri)
                                 postNotification(
@@ -72,10 +73,13 @@ class ReminderReceiver : BroadcastReceiver() {
                         val prefs = appContext.getSharedPreferences("habit_tracker_prefs", Context.MODE_PRIVATE)
                         if (!prefs.getBoolean("daily_reminder_enabled", false)) return@launch
 
-                        val scheduledToday = dao.getAllHabits()
-                            .filter { !it.isArchived && it.isScheduledOnDate(today) }
+                        // Quit habits have nothing to check off, and skipped ones are settled for today
+                        val scheduledToday = dao.getAllHabits().filter {
+                            !it.isArchived && it.habitType == HabitType.BUILD && it.isScheduledOnDate(today)
+                        }
                         val incompleteCount = scheduledToday.count { habit ->
-                            dao.getLog(habit.id, todayString)?.isCompleted != true
+                            val log = dao.getLog(habit.id, todayString)
+                            log == null || !(log.isCompleted || log.isSkipped)
                         }
 
                         if (scheduledToday.isEmpty() || incompleteCount > 0) {

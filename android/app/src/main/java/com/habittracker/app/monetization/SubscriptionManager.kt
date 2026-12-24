@@ -42,7 +42,7 @@ class SubscriptionManager(
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
     @Volatile
-    private var hasStoreEntitlement: Boolean = false
+    private var hasStoreEntitlement: Boolean = prefs.getBoolean("is_pro_store", false)
 
     @Volatile
     private var hasRemoteEntitlement: Boolean = prefs.getBoolean("is_pro_remote", false)
@@ -195,7 +195,10 @@ class SubscriptionManager(
     private fun recomputeSubscribedState(syncStoreToCloud: Boolean) {
         val subscribed = hasStoreEntitlement || hasRemoteEntitlement
         _isSubscribed.value = subscribed
-        prefs.edit().putBoolean("is_pro_subscribed", subscribed).apply()
+        prefs.edit()
+            .putBoolean("is_pro_subscribed", subscribed)
+            .putBoolean("is_pro_store", hasStoreEntitlement)
+            .apply()
         if (syncStoreToCloud && hasStoreEntitlement && syncService.isConfigured && syncService.isAuthenticated) {
             scope.launch {
                 syncService.syncProStatus(true)

@@ -53,6 +53,8 @@ struct CloudHabitDTO: Sendable {
     let reminderTimes: [String]
     let sortOrder: Int
     let isArchived: Bool
+    let details: HabitDetails
+    let createdAt: Date
 
     init(
         id: UUID,
@@ -63,7 +65,9 @@ struct CloudHabitDTO: Sendable {
         reminderMinute: Int? = nil,
         reminderTimes: [String] = [],
         sortOrder: Int,
-        isArchived: Bool
+        isArchived: Bool,
+        details: HabitDetails,
+        createdAt: Date
     ) {
         self.id = id
         self.title = title
@@ -74,6 +78,26 @@ struct CloudHabitDTO: Sendable {
         self.reminderTimes = reminderTimes
         self.sortOrder = sortOrder
         self.isArchived = isArchived
+        self.details = details
+        self.createdAt = createdAt
+    }
+
+    @MainActor
+    init(_ habit: Habit) {
+        let slots = habit.reminderTimes
+        self.init(
+            id: habit.id,
+            title: habit.title,
+            typeRaw: habit.typeRawValue,
+            scheduleDays: habit.scheduleDays,
+            reminderHour: slots.first?.hour,
+            reminderMinute: slots.first?.minute,
+            reminderTimes: slots.map(\.storageKey),
+            sortOrder: habit.sortOrder,
+            isArchived: habit.isArchived,
+            details: HabitDetails(habit),
+            createdAt: habit.createdAt
+        )
     }
 }
 
@@ -83,6 +107,21 @@ struct CloudHabitLogDTO: Sendable {
     let date: Date
     let isCompleted: Bool
     let isSlip: Bool
+    let isSkipped: Bool
+    let progressValue: Int
+    let memo: String
+
+    @MainActor
+    init(_ log: HabitLog, habitId: UUID) {
+        id = log.id
+        self.habitId = habitId
+        date = log.date
+        isCompleted = log.isCompleted
+        isSlip = log.isSlip
+        isSkipped = log.isSkipped
+        progressValue = log.progressValue
+        memo = log.memo
+    }
 }
 
 struct ProGrantRow: Decodable, Identifiable, Sendable {
@@ -136,6 +175,32 @@ private struct HabitRowPayload: Codable, Sendable {
     let sort_order: Int
     let is_archived: Bool
     let updated_at: String
+    let created_at: String?
+    /// Left out of the request when nil, for databases without this column.
+    var details: HabitDetails?
+
+    enum CodingKeys: String, CodingKey {
+        case id, user_id, title, type, schedule_days, reminder_hour, reminder_minute, reminder_times
+        case sort_order, is_archived, updated_at, created_at, details
+    }
+
+    /// Writes explicit nulls, so turning a reminder off also clears it in the cloud.
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(user_id, forKey: .user_id)
+        try container.encode(title, forKey: .title)
+        try container.encode(type, forKey: .type)
+        try container.encode(schedule_days, forKey: .schedule_days)
+        try container.encode(reminder_hour, forKey: .reminder_hour)
+        try container.encode(reminder_minute, forKey: .reminder_minute)
+        try container.encode(reminder_times, forKey: .reminder_times)
+        try container.encode(sort_order, forKey: .sort_order)
+        try container.encode(is_archived, forKey: .is_archived)
+        try container.encode(updated_at, forKey: .updated_at)
+        try container.encodeIfPresent(created_at, forKey: .created_at)
+        try container.encodeIfPresent(details, forKey: .details)
+    }
 }
 
 private struct HabitLogRowPayload: Codable, Sendable {
@@ -146,6 +211,14 @@ private struct HabitLogRowPayload: Codable, Sendable {
     let is_completed: Bool
     let is_slip: Bool
     let updated_at: String
+    /// Left out of the request when nil, for databases without these columns.
+    var is_skipped: Bool?
+    var progress_value: Int?
+    var memo: String?
+}
+
+private struct DeletedHabitRow: Decodable, Sendable {
+    let habit_id: UUID
 }
 
 private struct DailyMoodRowPayload: Codable, Sendable {
@@ -350,6 +423,12 @@ final class SupabaseSyncService {
         self.isAdmin = false
         self.proGrants = []
         self.currentUserEmail = nil
+        // The friend code and unsent changes belong to the account that is leaving
+        self.friendCode = ""
+        self.friends = []
+        for key in ["friendCode", Self.profileOwnerKey, Self.pendingKey, Self.detailsOwnerKey] {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
         UserDefaults.standard.removeObject(forKey: "is_authenticated")
         UserDefaults.standard.removeObject(forKey: "currentUserEmail")
         UserDefaults.standard.removeObject(forKey: "is_pro_remote")
@@ -374,6 +453,7 @@ final class SupabaseSyncService {
         guard let client else { return }
         guard let userID = await currentUserID() else { return }
 
+        try await adoptCloudProfile(client: client, userID: userID)
         if friendCode.isEmpty {
             friendCode = generateFriendCode()
             UserDefaults.standard.set(friendCode, forKey: "friendCode")
@@ -390,6 +470,70 @@ final class SupabaseSyncService {
         )
 
         try await Self.upsertRow(client: client, table: "profiles", payload: payload, onConflict: "id")
+    }
+
+    /// Uses the friend code already stored for this account, so signing in on a second device
+    /// does not replace the code friends already have.
+    private func adoptCloudProfile(client: SupabaseClient, userID: UUID) async throws {
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: Self.profileOwnerKey) != userID.uuidString else { return }
+        if let profile = try await Self.selectOwnProfile(client: client, userID: userID.uuidString) {
+            if !profile.friend_code.isEmpty {
+                friendCode = profile.friend_code
+                defaults.set(friendCode, forKey: "friendCode")
+            }
+            if !profile.display_name.isEmpty {
+                displayName = profile.display_name
+                defaults.set(displayName, forKey: "displayName")
+            }
+        }
+        defaults.set(userID.uuidString, forKey: Self.profileOwnerKey)
+    }
+
+    // MARK: - Unsent local changes
+    // Changes that have not reached the cloud yet, so the next sync pushes them instead of
+    // overwriting them with older cloud rows.
+
+    private static let pendingKey = "pendingSyncKeys"
+    private static let profileOwnerKey = "profileOwnerID"
+    private static let detailsOwnerKey = "detailsSyncedOwnerID"
+    private nonisolated static let unknownColumn = "PGRST204"
+    private nonisolated static let unknownTable = ["PGRST205", "42P01"] // depends on the PostgREST version
+    private var pendingVersions: [String: Int] = [:]
+    /// Edits made while a sync is running; the rows it has already downloaded are older.
+    private var editedDuringSync: Set<String> = []
+    private var lastSyncAttempt: Date?
+
+    private var pendingKeys: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: Self.pendingKey) ?? []) }
+        set { UserDefaults.standard.set(Array(newValue), forKey: Self.pendingKey) }
+    }
+
+    private static func logKey(habitID: UUID, date: String) -> String {
+        "log:\(habitID.uuidString):\(date)"
+    }
+
+    /// After an import the backup's habits win over the cloud's, also over earlier deletions.
+    func markAllHabitsEdited(modelContext: ModelContext) {
+        guard isConfigured, isAuthenticated else { return }
+        let habits = (try? modelContext.fetch(FetchDescriptor<Habit>())) ?? []
+        pendingKeys.formUnion(habits.map { "habit:\($0.id.uuidString)" })
+    }
+
+    private func trackPending(_ key: String, push: () async throws -> Void) async {
+        guard isConfigured, isAuthenticated else { return }
+        let version = (pendingVersions[key] ?? 0) + 1
+        pendingVersions[key] = version
+        pendingKeys.insert(key)
+        editedDuringSync.insert(key)
+        do {
+            try await push()
+            // A newer edit of the same item may have started meanwhile; leave it to that one
+            if pendingVersions[key] == version { pendingKeys.remove(key) }
+            lastSyncDate = .now
+        } catch {
+            // Stays pending and is retried by the next full sync
+        }
     }
 
     /// Update the user's Pro subscription status in Supabase `profiles`.
@@ -502,14 +646,18 @@ final class SupabaseSyncService {
 
     /// Upsert a single habit to Supabase.
     func syncHabit(_ habit: CloudHabitDTO) async {
-        guard let client, let userID = await currentUserID() else { return }
+        await trackPending("habit:\(habit.id.uuidString)") { try await pushHabit(habit) }
+    }
+
+    private func pushHabit(_ habit: CloudHabitDTO) async throws {
+        guard let client, let userID = await currentUserID() else { throw SyncError.notSignedIn }
         try? await ensureUser()
 
         let scheduleString = habit.scheduleDays.isEmpty
             ? "0,1,2,3,4,5,6"
             : habit.scheduleDays.map(String.init).joined(separator: ",")
 
-        let payload = HabitRowPayload(
+        var payload = HabitRowPayload(
             id: habit.id,
             user_id: userID,
             title: habit.title,
@@ -520,11 +668,18 @@ final class SupabaseSyncService {
             reminder_times: habit.reminderTimes.isEmpty ? nil : habit.reminderTimes.joined(separator: ","),
             sort_order: habit.sortOrder,
             is_archived: habit.isArchived,
-            updated_at: Self.iso8601TimestampString(for: .now)
+            updated_at: Self.iso8601TimestampString(for: .now),
+            created_at: Self.iso8601TimestampString(for: habit.createdAt),
+            details: habit.details
         )
 
-        try? await Self.upsertRow(client: client, table: "habits", payload: payload, onConflict: "id")
-        lastSyncDate = .now
+        do {
+            try await Self.upsertRow(client: client, table: "habits", payload: payload, onConflict: "id")
+        } catch let error as PostgrestError where error.code == Self.unknownColumn {
+            // The latest schema.sql hasn't been run yet; basic sync keeps working without the details
+            payload.details = nil
+            try await Self.upsertRow(client: client, table: "habits", payload: payload, onConflict: "id")
+        }
     }
 
     /// Upsert user preferences to Supabase.
@@ -550,33 +705,49 @@ final class SupabaseSyncService {
 
     /// Delete a habit from Supabase (cascades logs).
     func deleteHabit(id: UUID) async {
-        guard let client, let userID = await currentUserID() else { return }
-        try? await Self.deleteHabitRow(client: client, id: id.uuidString, userID: userID.uuidString)
-        lastSyncDate = .now
+        await trackPending("delete:\(id.uuidString)") {
+            guard let client, let userID = await currentUserID() else { throw SyncError.notSignedIn }
+            try await Self.deleteHabitRow(client: client, id: id.uuidString, userID: userID.uuidString)
+        }
     }
 
     /// Upsert a single habit log to Supabase.
     func syncHabitLog(_ log: CloudHabitLogDTO) async {
-        guard let client, let userID = await currentUserID() else { return }
+        let key = Self.logKey(habitID: log.habitId, date: DayKey.string(from: log.date))
+        await trackPending(key) { try await pushHabitLog(log) }
+    }
+
+    private func pushHabitLog(_ log: CloudHabitLogDTO) async throws {
+        guard let client, let userID = await currentUserID() else { throw SyncError.notSignedIn }
         try? await ensureUser()
 
-        let payload = HabitLogRowPayload(
+        var payload = HabitLogRowPayload(
             id: log.id,
             user_id: userID,
             habit_id: log.habitId,
-            date: Self.iso8601DateString(for: log.date),
+            date: DayKey.string(from: log.date),
             is_completed: log.isCompleted,
             is_slip: log.isSlip,
-            updated_at: Self.iso8601TimestampString(for: .now)
+            updated_at: Self.iso8601TimestampString(for: .now),
+            is_skipped: log.isSkipped,
+            progress_value: log.progressValue,
+            memo: log.memo
         )
 
-        try? await Self.upsertRow(client: client, table: "habit_logs", payload: payload, onConflict: "habit_id,date")
-        lastSyncDate = .now
+        do {
+            try await Self.upsertRow(client: client, table: "habit_logs", payload: payload, onConflict: "habit_id,date")
+        } catch let error as PostgrestError where error.code == Self.unknownColumn {
+            payload.is_skipped = nil
+            payload.progress_value = nil
+            payload.memo = nil
+            try await Self.upsertRow(client: client, table: "habit_logs", payload: payload, onConflict: "habit_id,date")
+        }
     }
 
     /// Delete all habits, logs, preferences, moods, and daily stats for the current user in Supabase.
     func resetCloudData() async {
         guard let client, let userID = await currentUserID() else { return }
+        pendingKeys = []
         let uid = userID.uuidString
         for table in ["habit_logs", "habits", "daily_stats", "daily_moods", "user_preferences"] {
             try? await Self.deleteRowsForUser(client: client, table: table, userID: uid)
@@ -584,116 +755,184 @@ final class SupabaseSyncService {
         lastSyncDate = .now
     }
 
-    /// Bidirectional sync: ensures session, pulls remote habits/logs into SwiftData, and pushes local items up.
-    func syncWithLocalStore(modelContext: ModelContext) async {
-        guard isConfigured, let client else { return }
-        guard await ensureSession(), let userID = await currentUserID() else { return }
+    /// Picks up other devices' changes when the app comes back to the front.
+    func syncOnReturn(modelContext: ModelContext, removingDeleted: Bool) async {
+        // Without an earlier attempt the launch sync hasn't run yet and will do the work
+        guard isAuthenticated, let last = lastSyncAttempt, Date.now.timeIntervalSince(last) >= 15 else { return }
+        await syncWithLocalStore(modelContext: modelContext, removingDeleted: removingDeleted)
+    }
 
+    /// Two-way sync: cloud rows are merged into the local models, then everything the cloud is
+    /// missing is uploaded. Reminder sounds stay on the device. Pass `removingDeleted: false` while
+    /// a sheet may be showing a habit; habits deleted elsewhere are then removed by the next sync.
+    func syncWithLocalStore(modelContext: ModelContext, removingDeleted: Bool = true) async {
+        while isSyncing {
+            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { return }
+        }
+        guard isConfigured, let client else { return }
         isSyncing = true
         defer { isSyncing = false }
+        lastSyncAttempt = .now
+        guard await ensureSession(), let userID = await currentUserID() else { return }
+        editedDuringSync = []
 
         let uid = userID.uuidString
-        let remoteHabits: [HabitRowPayload] = (try? await Self.selectUserRows(client: client, table: "habits", userID: uid)) ?? []
-        let remoteLogs: [HabitLogRowPayload] = (try? await Self.selectUserRows(client: client, table: "habit_logs", userID: uid)) ?? []
+        let deletedIDs: Set<UUID>? // nil: the database doesn't track deletions and details yet
+        let remoteHabits: [HabitRowPayload]
+        let remoteLogs: [HabitLogRowPayload]
+        do {
+            // Load everything first: a failed request must not look like an empty cloud
+            remoteHabits = try await Self.selectUserRows(client: client, table: "habits", userID: uid)
+            remoteLogs = try await Self.selectUserRows(client: client, table: "habit_logs", userID: uid)
+            deletedIDs = try await Self.selectDeletedHabitIDs(client: client, userID: uid)
+        } catch {
+            return
+        }
+        let storesDetails = deletedIDs != nil
+        let firstDetailSync = UserDefaults.standard.string(forKey: Self.detailsOwnerKey) != uid
+        var incompleteInCloud: Set<String> = []
 
+        for key in pendingKeys where key.hasPrefix("delete:") {
+            if let id = UUID(uuidString: String(key.dropFirst("delete:".count))) {
+                await deleteHabit(id: id)
+            }
+        }
+
+        // Nothing below waits until the merge is saved, so no edit can slip in between
+        let pending = pendingKeys.union(editedDuringSync)
+        let removedIDs = (deletedIDs ?? []).filter { !pending.contains("habit:\($0.uuidString)") }
         let localHabits = (try? modelContext.fetch(FetchDescriptor<Habit>())) ?? []
-        var localHabitById = Dictionary(uniqueKeysWithValues: localHabits.map { ($0.id, $0) })
+        var habitsByID = Dictionary(uniqueKeysWithValues: localHabits.map { ($0.id, $0) })
 
-        for remote in remoteHabits {
-            let parsedTimes = HabitReminderTime.parseList(
+        for id in removedIDs {
+            guard let habit = habitsByID.removeValue(forKey: id), removingDeleted else { continue }
+            ReminderManager.removeNotifications(for: id)
+            modelContext.delete(habit)
+            pendingKeys = pendingKeys.filter { !$0.hasPrefix("log:\(id.uuidString):") }
+        }
+
+        for remote in remoteHabits
+        where !pending.contains("delete:\(remote.id.uuidString)") && !removedIDs.contains(remote.id) {
+            if pending.contains("habit:\(remote.id.uuidString)"), habitsByID[remote.id] != nil { continue }
+            let createdAt = remote.created_at.flatMap(DayKey.timestamp(from:))
+            let habit: Habit
+            if let existing = habitsByID[remote.id] {
+                habit = existing
+            } else {
+                habit = Habit(
+                    id: remote.id,
+                    title: remote.title,
+                    createdAt: createdAt ?? .now
+                )
+                modelContext.insert(habit)
+                habitsByID[remote.id] = habit
+            }
+            habit.title = remote.title
+            habit.typeRawValue = remote.type
+            habit.scheduleDays = Self.parseScheduleDays(remote.schedule_days)
+            if CloudMerge.mergeDetails(
+                remote.details,
+                cloudCreatedAt: createdAt,
+                into: habit,
+                firstDetailSync: firstDetailSync
+            ) {
+                incompleteInCloud.insert("habit:\(remote.id.uuidString)")
+            }
+            habit.reminderTimes = HabitReminderTime.parseList(
                 storage: remote.reminder_times,
                 fallbackHour: remote.reminder_hour,
                 fallbackMinute: remote.reminder_minute
             )
-            if let existing = localHabitById[remote.id] {
-                existing.title = remote.title
-                existing.typeRawValue = remote.type
-                existing.scheduleDays = Self.parseScheduleDays(remote.schedule_days)
-                existing.reminderTimes = parsedTimes
-                existing.sortOrder = remote.sort_order
-                existing.isArchived = remote.is_archived
-            } else {
-                let inserted = Habit(
-                    id: remote.id,
-                    title: remote.title,
-                    type: HabitType(rawValue: remote.type) ?? .build,
-                    scheduleDays: Self.parseScheduleDays(remote.schedule_days),
-                    reminderTime: parsedTimes.first?.date,
-                    reminderTimes: parsedTimes,
-                    isArchived: remote.is_archived,
-                    sortOrder: remote.sort_order
-                )
-                modelContext.insert(inserted)
-                localHabitById[remote.id] = inserted
-            }
+            habit.sortOrder = remote.sort_order
+            habit.isArchived = remote.is_archived
         }
 
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateFormat = "yyyy-MM-dd"
-        dateFormatter.timeZone = .current
-
-        for remoteLog in remoteLogs {
-            guard let habit = localHabitById[remoteLog.habit_id],
-                  let parsedDate = dateFormatter.date(from: remoteLog.date) else { continue }
-            let day = Calendar.current.startOfDay(for: parsedDate)
-            if let existingLog = habit.logs.first(where: { Calendar.current.isDate($0.date, inSameDayAs: day) }) {
-                existingLog.isCompleted = remoteLog.is_completed
-                existingLog.isSlip = remoteLog.is_slip
+        for remote in remoteLogs {
+            let key = Self.logKey(habitID: remote.habit_id, date: remote.date)
+            guard !pending.contains(key),
+                  let habit = habitsByID[remote.habit_id],
+                  let day = DayKey.date(from: remote.date) else { continue }
+            let log: HabitLog
+            if let existing = habit.logs.first(where: { Calendar.current.isDate($0.date, inSameDayAs: day) }) {
+                log = existing
             } else {
-                let newLog = HabitLog(
-                    id: remoteLog.id,
-                    date: day,
-                    isCompleted: remoteLog.is_completed,
-                    isSlip: remoteLog.is_slip,
-                    habit: habit
-                )
-                modelContext.insert(newLog)
+                log = HabitLog(id: remote.id, date: day, habit: habit)
+                modelContext.insert(log)
+            }
+            if CloudMerge.mergeLog(
+                completed: remote.is_completed,
+                slipped: remote.is_slip,
+                skipped: remote.is_skipped,
+                progress: remote.progress_value,
+                memo: remote.memo,
+                into: log,
+                target: habit.targetValue,
+                firstDetailSync: firstDetailSync
+            ) {
+                incompleteInCloud.insert(key)
             }
         }
 
         try? modelContext.save()
 
-        // Push any local-only habits and logs up to Supabase
+        // Push local-only, unsent and incomplete rows
+        let toPush = storesDetails ? pending.union(incompleteInCloud) : pending
         let remoteHabitIDs = Set(remoteHabits.map(\.id))
-        let remoteLogKeys = Set(remoteLogs.map { "\($0.habit_id.uuidString)_\($0.date)" })
-        let calendar = Calendar.current
-
-        let allLocalHabits = (try? modelContext.fetch(FetchDescriptor<Habit>())) ?? []
-        for habit in allLocalHabits {
-            if !remoteHabitIDs.contains(habit.id) {
-                let slots = habit.reminderTimes
-                await syncHabit(CloudHabitDTO(
-                    id: habit.id,
-                    title: habit.title,
-                    typeRaw: habit.typeRawValue,
-                    scheduleDays: habit.scheduleDays,
-                    reminderHour: slots.first?.hour,
-                    reminderMinute: slots.first?.minute,
-                    reminderTimes: slots.map(\.storageKey),
-                    sortOrder: habit.sortOrder,
-                    isArchived: habit.isArchived
-                ))
+        let remoteLogKeys = Set(remoteLogs.map { Self.logKey(habitID: $0.habit_id, date: $0.date) })
+        let habits = (try? modelContext.fetch(FetchDescriptor<Habit>())) ?? []
+        // Copied up front: a habit can be deleted on screen while the uploads run
+        var habitUploads: [CloudHabitDTO] = []
+        var logUploads: [CloudHabitLogDTO] = []
+        for habit in habits where !removedIDs.contains(habit.id) {
+            if !remoteHabitIDs.contains(habit.id) || toPush.contains("habit:\(habit.id.uuidString)") {
+                habitUploads.append(CloudHabitDTO(habit))
             }
             for log in habit.logs {
-                let key = "\(habit.id.uuidString)_\(Self.iso8601DateString(for: log.date))"
-                if !remoteLogKeys.contains(key) {
-                    await syncHabitLog(CloudHabitLogDTO(
-                        id: log.id,
-                        habitId: habit.id,
-                        date: log.date,
-                        isCompleted: log.isCompleted,
-                        isSlip: log.isSlip
-                    ))
+                let key = Self.logKey(habitID: habit.id, date: DayKey.string(from: log.date))
+                if !remoteLogKeys.contains(key) || toPush.contains(key) {
+                    logUploads.append(CloudHabitLogDTO(log, habitId: habit.id))
                 }
             }
         }
+        // Edits made meanwhile are uploaded on their own and are newer than these copies
+        editedDuringSync = []
+        for habit in habitUploads {
+            let key = "habit:\(habit.id.uuidString)"
+            if editedDuringSync.contains(key)
+                || editedDuringSync.contains("delete:\(habit.id.uuidString)") { continue }
+            await syncHabit(habit)
+        }
+        for log in logUploads {
+            let key = Self.logKey(habitID: log.habitId, date: DayKey.string(from: log.date))
+            if editedDuringSync.contains(key)
+                || editedDuringSync.contains("delete:\(log.habitId.uuidString)") { continue }
+            await syncHabitLog(log)
+        }
+        // Rows that failed to upload above are pending, so the next sync won't replace them
+        if storesDetails, isAuthenticated { UserDefaults.standard.set(uid, forKey: Self.detailsOwnerKey) }
 
         await syncUserPreferences()
         LocalJSONStore.save(modelContext: modelContext)
+        await syncTodayStats(habits: (try? modelContext.fetch(FetchDescriptor<Habit>())) ?? [])
         lastSyncDate = .now
     }
 
     // MARK: - Sync Daily Stats
+
+    /// Publishes today's totals for the friends leaderboard. Never includes habit names.
+    func syncTodayStats(habits: [Habit]) async {
+        guard isConfigured, isAuthenticated else { return }
+        let active = habits.filter { !$0.isArchived }
+        let tally = CompletionTally(active.map { HabitDayEvaluator(habit: $0, logs: $0.logs) }, on: [.now])
+        let streak = active.map { StreakCalculator.currentStreak(for: $0, asOf: .now, logs: $0.logs) }.max() ?? 0
+        try? await syncDailyStats(
+            completedCount: tally.done,
+            scheduledCount: tally.scheduled,
+            completionRate: tally.rate,
+            activeStreak: streak
+        )
+    }
 
     /// Upsert today's aggregate stats. NEVER sends habit names — only anonymized counts.
     func syncDailyStats(
@@ -710,7 +949,7 @@ final class SupabaseSyncService {
         isSyncing = true
         defer { isSyncing = false }
 
-        let today = Self.iso8601DateString(for: .now)
+        let today = DayKey.string(from: .now)
 
         let payload = DailyStatsRowPayload(
             user_id: userID.uuidString,
@@ -757,10 +996,8 @@ final class SupabaseSyncService {
 
     /// Add a friend connection by their 6-character friend code.
     func addFriend(code: String) async throws {
-        guard let client else { return }
+        guard let client, let userID = await currentUserID() else { throw SyncError.notSignedIn }
         try await ensureUser()
-
-        guard let userID = await currentUserID() else { return }
 
         let normalized = code.uppercased().trimmingCharacters(in: .whitespaces)
         guard let friendID = try await Self.lookupFriendID(client: client, code: normalized) else {
@@ -778,7 +1015,7 @@ final class SupabaseSyncService {
             user_id_b: b.uuidString
         )
 
-        try await Self.upsertRow(client: client, table: "friend_connections", payload: payload, onConflict: "user_id_a,user_id_b")
+        try await Self.insertRowIfNew(client: client, table: "friend_connections", payload: payload, onConflict: "user_id_a,user_id_b")
     }
 
     /// Upsert or delete a daily mood emoji for the authenticated user.
@@ -809,6 +1046,36 @@ final class SupabaseSyncService {
         _ = try await client.from(table)
             .upsert(payload, onConflict: onConflict)
             .execute()
+    }
+
+    /// Leaves an existing row untouched (connections have no update permission).
+    private nonisolated static func insertRowIfNew<T: Encodable & Sendable>(
+        client: SupabaseClient,
+        table: String,
+        payload: T,
+        onConflict: String
+    ) async throws {
+        _ = try await client.from(table)
+            .upsert(payload, onConflict: onConflict, ignoreDuplicates: true)
+            .execute()
+    }
+
+    private struct OwnProfileRow: Decodable, Sendable {
+        let display_name: String
+        let friend_code: String
+    }
+
+    private nonisolated static func selectOwnProfile(
+        client: SupabaseClient,
+        userID: String
+    ) async throws -> OwnProfileRow? {
+        let rows: [OwnProfileRow] = try await client.from("profiles")
+            .select("display_name, friend_code")
+            .eq("id", value: userID)
+            .limit(1)
+            .execute()
+            .value
+        return rows.first
     }
 
     private nonisolated static func updateProfilePro<T: Encodable & Sendable>(
@@ -905,17 +1172,38 @@ final class SupabaseSyncService {
             .execute()
     }
 
+    private nonisolated static func selectDeletedHabitIDs(client: SupabaseClient, userID: String) async throws -> Set<UUID>? {
+        do {
+            let rows: [DeletedHabitRow] = try await selectUserRows(
+                client: client, table: "deleted_habits", userID: userID, orderedBy: "habit_id"
+            )
+            return Set(rows.map(\.habit_id))
+        } catch let error as PostgrestError where unknownTable.contains(error.code ?? "") {
+            // Any other failure must stop the sync: deleted habits would be uploaded again
+            return nil
+        }
+    }
+
     private nonisolated static func selectUserRows<Row: Decodable & Sendable>(
         client: SupabaseClient,
         table: String,
-        userID: String
+        userID: String,
+        orderedBy column: String = "id"
     ) async throws -> [Row] {
-        let rows: [Row] = try await client.from(table)
-            .select()
-            .eq("user_id", value: userID)
-            .execute()
-            .value
-        return rows
+        // The API caps each response at 1000 rows
+        let pageSize = 1000
+        var rows: [Row] = []
+        while true {
+            let page: [Row] = try await client.from(table)
+                .select()
+                .eq("user_id", value: userID)
+                .order(column, ascending: true)
+                .range(from: rows.count, to: rows.count + pageSize - 1)
+                .execute()
+                .value
+            rows += page
+            if page.count < pageSize { return rows }
+        }
     }
 
     private nonisolated static func lookupFriendID(
@@ -989,6 +1277,7 @@ final class SupabaseSyncService {
             .in("user_id", values: friendIDStrings)
             .gte("date", value: startDate)
             .lte("date", value: endDate)
+            .order("date", ascending: true)
             .execute()
             .value
 
@@ -1005,12 +1294,12 @@ final class SupabaseSyncService {
 
         let profileMap = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0.display_name) })
 
-        var aggregated: [UUID: (totalCompleted: Int, totalScheduled: Int, maxStreak: Int)] = [:]
+        var aggregated: [UUID: (totalCompleted: Int, totalScheduled: Int, streak: Int)] = [:]
         for s in stats {
             var agg = aggregated[s.user_id] ?? (0, 0, 0)
             agg.totalCompleted += s.completed_count
             agg.totalScheduled += s.scheduled_count
-            agg.maxStreak = max(agg.maxStreak, s.active_streak)
+            agg.streak = s.active_streak // rows are oldest first, so the latest day wins
             aggregated[s.user_id] = agg
         }
 
@@ -1026,7 +1315,7 @@ final class SupabaseSyncService {
                 avatarInitials: initials(from: name),
                 completionRate: rate,
                 totalCompletions: agg.totalCompleted,
-                currentStreak: agg.maxStreak
+                currentStreak: agg.streak
             )
         }.sorted { $0.completionRate > $1.completionRate }
     }
@@ -1034,6 +1323,7 @@ final class SupabaseSyncService {
     // MARK: - Errors
 
     enum SyncError: LocalizedError, Sendable {
+        case notSignedIn
         case friendNotFound
         case cannotAddSelf
         case adminRequired
@@ -1041,6 +1331,7 @@ final class SupabaseSyncService {
 
         var errorDescription: String? {
             switch self {
+            case .notSignedIn: "Sign in to use cloud features."
             case .friendNotFound: "No user found with that friend code."
             case .cannotAddSelf: "You can't add yourself as a friend."
             case .adminRequired: "Only admin accounts can manage Pro grants."
@@ -1055,25 +1346,8 @@ final class SupabaseSyncService {
         guard let isoString, !isoString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return false
         }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: isoString) {
-            return date <= Date()
-        }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        if let date = plain.date(from: isoString) {
-            return date <= Date()
-        }
-        return false
-    }
-
-    private static func reminderDate(hour: Int?, minute: Int?) -> Date? {
-        guard let hour, let minute else { return nil }
-        var components = DateComponents()
-        components.hour = hour
-        components.minute = minute
-        return Calendar.current.date(from: components)
+        guard let date = DayKey.timestamp(from: isoString) else { return false }
+        return date <= Date()
     }
 
     private static func parseScheduleDays(_ value: String) -> [Int] {
@@ -1092,13 +1366,6 @@ final class SupabaseSyncService {
         return String(name.prefix(2)).uppercased()
     }
 
-    private static func iso8601DateString(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = .current
-        return formatter.string(from: date)
-    }
-
     private static func iso8601TimestampString(for date: Date) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -1106,23 +1373,15 @@ final class SupabaseSyncService {
     }
 
     private static func dateRange(for timeframe: Timeframe) -> (String, String) {
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: .now)
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = .current
-
-        let end = formatter.string(from: today)
-
+        let today = Date.now
+        let end = DayKey.string(from: today)
         switch timeframe {
         case .today:
             return (end, end)
         case .thisWeek:
-            let startOfWeek = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today
-            return (formatter.string(from: startOfWeek), end)
+            return (DayKey.string(from: DayKey.weekStart(for: today)), end)
         case .thisMonth:
-            let startOfMonth = calendar.dateInterval(of: .month, for: today)?.start ?? today
-            return (formatter.string(from: startOfMonth), end)
+            return (String(end.prefix(8)) + "01", end)
         }
     }
 }

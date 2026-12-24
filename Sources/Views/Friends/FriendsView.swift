@@ -14,7 +14,6 @@ struct FriendsView: View {
     @State private var friendCodeInput = ""
     @State private var showAddFriend = false
     @State private var errorMessage: String?
-    @State private var showError = false
 
     private var displayFriends: [FriendStats] {
         syncService.friends
@@ -73,11 +72,6 @@ struct FriendsView: View {
         .background(Color.pageGround.ignoresSafeArea())
         .sheet(isPresented: $showAddFriend) {
             addFriendSheet
-        }
-        .alert("Error", isPresented: $showError) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "Something went wrong.")
         }
         .task(id: "\(isActive)-\(timeframe.rawValue)") {
             guard isActive else { return }
@@ -283,7 +277,7 @@ struct FriendsView: View {
 
             Spacer()
 
-            Text("\(Int(friend.completionRate * 100))%")
+            Text("\(Int((friend.completionRate * 100).rounded()))%")
                 .font(.hostGrotesk(.bold, size: 16))
                 .foregroundStyle(Color.cobaltBlue)
                 .monospacedDigit()
@@ -357,11 +351,18 @@ struct FriendsView: View {
                     .background(Color.cardSurface)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.hairline, lineWidth: 1))
+
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(.hostGrotesk(.medium, size: 12))
+                            .foregroundStyle(Color.negativeRed)
+                    }
                 }
 
                 Spacer()
             }
             .padding(16)
+            .onAppear { errorMessage = nil }
             .background(Color.pageGround.ignoresSafeArea())
             .navigationTitle("Add Friend")
             .navigationBarTitleDisplayMode(.inline)
@@ -378,6 +379,7 @@ struct FriendsView: View {
         let code = friendCodeInput.trimmingCharacters(in: .whitespaces).uppercased()
         guard code.count == 6 else { return }
 
+        errorMessage = nil
         Task {
             do {
                 try await syncService.addFriend(code: code)
@@ -386,7 +388,6 @@ struct FriendsView: View {
                 await refreshFriends()
             } catch {
                 errorMessage = error.localizedDescription
-                showError = true
             }
         }
     }
@@ -399,29 +400,14 @@ struct FriendsView: View {
         case .today:
             startDate = today
         case .thisWeek:
-            startDate = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today
+            startDate = DayKey.weekStart(for: today)
         case .thisMonth:
             startDate = calendar.dateInterval(of: .month, for: today)?.start ?? today
         }
 
-        var scheduledCount = 0
-        var completedCount = 0
-        var date = startDate
-        while date <= today {
-            let weekday = calendar.component(.weekday, from: date)
-            let scheduled = habits.filter { $0.isScheduled(on: weekday) }
-            scheduledCount += scheduled.count
-            for habit in scheduled {
-                if habit.logs.contains(where: { calendar.isDate($0.date, inSameDayAs: date) && $0.isCompleted }) {
-                    completedCount += 1
-                }
-            }
-            guard let next = calendar.date(byAdding: .day, value: 1, to: date) else { break }
-            date = next
-        }
-
-        guard scheduledCount > 0 else { return 0 }
-        return Double(completedCount) / Double(scheduledCount)
+        let dayCount = (calendar.dateComponents([.day], from: startDate, to: today).day ?? 0) + 1
+        let dates = (0..<dayCount).compactMap { calendar.date(byAdding: .day, value: $0, to: startDate) }
+        return CompletionTally(habits.map { HabitDayEvaluator(habit: $0, logs: $0.logs) }, on: dates).rate
     }
 
     private func userRank(myRate: Double) -> Int {

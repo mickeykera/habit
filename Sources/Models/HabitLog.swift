@@ -42,40 +42,26 @@ final class HabitLog {
 
     // MARK: - Toggle / Slip Convenience
 
-    /// Finds an existing log for the given habit + date or creates one, then
-    /// toggles `isCompleted`.
-    ///
-    /// For **quit** habits, calling this with `asSlip: true` marks the log as a
-    /// slip (isSlip = true, isCompleted = false).
-    static func toggleLog(
-        for habit: Habit,
-        on date: Date,
-        asSlip: Bool = false,
-        context: ModelContext
-    ) {
-        let startOfDay = Calendar.current.startOfDay(for: date)
-        let existing = habit.logs.first {
-            Calendar.current.isDate($0.date, inSameDayAs: startOfDay)
-        }
-
-        if let log = existing {
-            if asSlip && habit.type == .quit {
-                log.isSlip.toggle()
-                log.isCompleted = false
-            } else {
-                log.isCompleted.toggle()
-                if log.isCompleted {
-                    log.isSlip = false
-                }
-            }
+    /// Flips the check mark. For **quit** habits, `asSlip: true` flips the slip instead.
+    func toggle(for habit: Habit, asSlip: Bool = false) {
+        isSkipped = false
+        if asSlip && habit.type == .quit {
+            isSlip.toggle()
+            isCompleted = false
         } else {
-            let newLog = HabitLog(
-                date: startOfDay,
-                isCompleted: !asSlip,
-                isSlip: asSlip && habit.type == .quit,
-                habit: habit
-            )
-            context.insert(newLog)
+            isCompleted.toggle()
+            isSlip = false
         }
+        // Keep multi-unit progress in step with the check mark
+        progressValue = isCompleted ? max(1, habit.targetValue) : 0
+    }
+
+    static func findOrCreateLog(for habit: Habit, on date: Date, context: ModelContext) -> HabitLog {
+        if let existing = habit.logs.first(where: { Calendar.current.isDate($0.date, inSameDayAs: date) }) {
+            return existing
+        }
+        let log = HabitLog(date: date, habit: habit)
+        context.insert(log)
+        return log
     }
 }

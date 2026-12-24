@@ -1,5 +1,9 @@
 package com.habittracker.app.ui.today
 
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,11 +55,27 @@ fun WeekStrip(
     val monday = selectedDate.minusDays(currentZeroBasedDay.toLong())
     val weekDates = (0..6).map { monday.plusDays(it.toLong()) }
     val today = LocalDate.now()
+    // Swiping moves a week at a time, keeping the same weekday selected
+    val onSwipeWeeks by rememberUpdatedState { weeks: Long -> onDateSelected(selectedDate.plusWeeks(weeks)) }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .background(PageGround)
+            .pointerInput(Unit) {
+                val threshold = 40.dp.toPx()
+                var dragged = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { dragged = 0f },
+                    onHorizontalDrag = { change, amount ->
+                        change.consume()
+                        dragged += amount
+                    },
+                    onDragEnd = {
+                        if (dragged <= -threshold) onSwipeWeeks(1L) else if (dragged >= threshold) onSwipeWeeks(-1L)
+                    }
+                )
+            }
             .padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {

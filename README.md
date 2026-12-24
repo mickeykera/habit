@@ -6,7 +6,7 @@ An editorial-design habit tracking app for iOS and Android — free to sideload,
 
 - **Build & Quit habits** with daily/weekly schedules and streak tracking
 - **Interactive calendar** with monthly success rate visualization
-- **Friend leaderboard** — only anonymized completion stats are shared; habit names never leave your device
+- **Friend leaderboard** — only anonymized completion stats are shared; friends never see your habit names or notes
 - **Weekly report matrix** — ruled-ledger table of habits × days
 - **Local notifications** for daily reminders
 - **Export/Import** data as JSON or CSV
@@ -55,7 +55,7 @@ HabitTracker uses a built-in Supabase database that automatically collects and s
 
 ### Setup (For Maintainers)
 1. Create a free project at [supabase.com](https://supabase.com)
-2. Open the **SQL Editor** in your Supabase Dashboard, paste the contents of [`supabase/schema.sql`](supabase/schema.sql), and click **Run** (this creates `profiles`, `friend_connections`, `daily_stats`, `habits`, `habit_logs`, `daily_moods`, and `user_preferences` with Row Level Security enabled)
+2. Open the **SQL Editor** in your Supabase Dashboard, paste the contents of [`supabase/schema.sql`](supabase/schema.sql), and click **Run** (this creates `profiles`, `friend_connections`, `daily_stats`, `habits`, `deleted_habits`, `habit_logs`, `daily_moods`, and `user_preferences` with Row Level Security enabled)
 3. Enable **Email** sign-up under **Authentication → Providers → Email** *(disable **Confirm email** if you want users to sync immediately upon sign-up without email verification)*
 4. Copy your **Project URL** and **anon/public key** from **Project Settings → API**
 5. Either:

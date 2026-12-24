@@ -1,5 +1,13 @@
 package com.habittracker.app.ui.settings
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import java.io.IOException
+import java.io.File
+import androidx.core.content.FileProvider
+import android.content.ClipData
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -273,9 +281,11 @@ fun SettingsScreen(
                     val count = LocalJsonStore.importJson(context, habitDao, text)
                     ReminderScheduler.rescheduleAll(context, habitDao)
                     if (syncService.isConfigured) {
+                        if (count > 0) syncService.markAllHabitsEdited(habitDao)
                         syncService.syncWithLocalDb(habitDao)
                     }
-                    Toast.makeText(context, "Imported $count habits", Toast.LENGTH_SHORT).show()
+                    val message = if (count > 0) "Imported $count habits" else "No habits found in that file"
+                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(context, "Could not read JSON file", Toast.LENGTH_SHORT).show()
                 }
@@ -900,7 +910,8 @@ fun SettingsScreen(
                     subtitle = if (safeLockEnabled) "PIN Protected" else if (isSubscribed) "Off" else "Pro",
                     icon = Icons.Default.Security
                 ) {
-                    if (isSubscribed) {
+                    // An existing lock stays reachable after Pro ends, so it can be turned off
+                    if (isSubscribed || safeLockEnabled) {
                         showSafeLockDialog = true
                     } else {
                         onOpenPaywall()
@@ -1316,12 +1327,7 @@ fun SettingsScreen(
                         onClick = {
                             scope.launch {
                                 val jsonString = LocalJsonStore.exportJsonString(context, habitDao)
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/json"
-                                    putExtra(Intent.EXTRA_SUBJECT, LocalJsonStore.FILE_NAME)
-                                    putExtra(Intent.EXTRA_TEXT, jsonString)
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, "Export JSON"))
+                                shareExportFile(context, LocalJsonStore.FILE_NAME, "application/json", jsonString, "Export JSON")
                                 showDataBackupDialog = false
                             }
                         },
@@ -1350,12 +1356,9 @@ fun SettingsScreen(
                                     sb.append("\"$escaped\",${log.dateString},${log.isCompleted},${log.isSlip}\n")
                                 }
                             }
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/csv"
-                                putExtra(Intent.EXTRA_SUBJECT, "HabitTracker_Logs.csv")
-                                putExtra(Intent.EXTRA_TEXT, sb.toString())
+                            scope.launch {
+                                shareExportFile(context, "HabitTracker_Logs.csv", "text/csv", sb.toString(), "Export CSV")
                             }
-                            context.startActivity(Intent.createChooser(shareIntent, "Export CSV"))
                             showDataBackupDialog = false
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -1386,7 +1389,11 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
             title = { Text("Reset All Data", fontWeight = FontWeight.SemiBold) },
-            text = { Text("This will permanently delete all habits and logs from your device.") },
+            text = { Text(if (isAuthenticated) {
+                "This will permanently delete all habits and logs from this device, your cloud account and your other signed-in devices."
+            } else {
+                "This will permanently delete all habits and logs from this device."
+            }) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1692,6 +1699,8 @@ fun SettingsScreen(
         AddHabitDialog(
             existingHabit = habitToEdit,
             existingGroups = allHabits.map { it.groupName }.distinct(),
+            isSubscribed = isSubscribed,
+            onOpenPaywall = onOpenPaywall,
             onDismiss = { editingHabit = null },
             onSave = { updated ->
                 scope.launch {
@@ -1703,6 +1712,33 @@ fun SettingsScreen(
                 editingHabit = null
             }
         )
+    }
+}
+
+/** Shares [content] as an attached file; long histories don't fit in an intent's text extra. */
+private suspend fun shareExportFile(
+    context: Context,
+    fileName: String,
+    mimeType: String,
+    content: String,
+    chooserTitle: String
+) {
+    try {
+        val uri = withContext(Dispatchers.IO) {
+            val file = File(File(context.cacheDir, "exports").apply { mkdirs() }, fileName)
+            file.writeText(content)
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_SUBJECT, fileName)
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri(fileName, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
+    } catch (_: IOException) {
+        Toast.makeText(context, "Could not create the export file", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -1751,11 +1787,19 @@ private fun SettingsChevronRow(
 
         Spacer(modifier = Modifier.size(12.dp))
 
-        Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = PrimaryText)
+        Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = PrimaryText, maxLines = 1)
 
-        Spacer(modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.size(10.dp))
 
-        Text(subtitle, fontSize = 12.sp, color = MutedText)
+        Text(
+            text = subtitle,
+            fontSize = 12.sp,
+            color = MutedText,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
 
         Spacer(modifier = Modifier.size(6.dp))
 

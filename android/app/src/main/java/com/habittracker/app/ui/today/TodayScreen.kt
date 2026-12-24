@@ -1,5 +1,13 @@
 package com.habittracker.app.ui.today
 
+import androidx.compose.ui.graphics.compositeOver
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.NonCancellable
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.runtime.rememberUpdatedState
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -137,6 +145,8 @@ fun TodayScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val logMutex = remember { Mutex() }
     val prefs = remember(context) {
         context.getSharedPreferences("habit_tracker_prefs", Context.MODE_PRIVATE)
     }
@@ -209,119 +219,89 @@ fun TodayScreen(
         }
     }
 
-    val completedCount = dateScheduledHabits.count { habit ->
-        val log = dailyLogs.find { it.habitId == habit.id }
-        isHabitMet(habit, log)
+    // Skipped habits are neutral: they count neither as done nor as remaining.
+    val countedHabits = dateScheduledHabits.filter { habit ->
+        dailyLogs.none { it.habitId == habit.id && it.isSkipped }
+    }
+    val completedCount = countedHabits.count { habit ->
+        isHabitMet(habit, dailyLogs.find { it.habitId == habit.id })
     }
 
     val checkInMethod = prefs.getString("check_in_method", "tap") ?: "tap"
 
-    fun toggleHabitCompletion(
+    /**
+     * Applies [change] to the stored log for [habit] on [dateString], then saves and syncs it.
+     * Reads the current row first so quick taps never build on a stale one, and finishes even if
+     * the user leaves this tab.
+     */
+    fun updateLog(
         habit: Habit,
-        log: HabitLog?,
-        isDone: Boolean,
-        isSlip: Boolean,
-        completeWhole: Boolean = false
+        dateString: String,
+        onSaved: (HabitLog) -> Unit = {},
+        change: (HabitLog) -> HabitLog
     ) {
         scope.launch {
-            val isQuit = habit.habitType == HabitType.QUIT
-            val target = maxOf(1, habit.targetValue)
-            val currentProgress = log?.progressValue ?: if (isDone) target else 0
-
-            val wasMet = isHabitMet(habit, log)
-            val willComplete: Boolean
-            val newProgress: Int
-            val willSlip: Boolean
-
-            if (isQuit) {
-                willSlip = !isSlip
-                willComplete = false
-                newProgress = 0
-            } else if (target > 1) {
-                if (isDone) {
-                    newProgress = 0
-                    willComplete = false
-                } else {
-                    newProgress = if (completeWhole) target else minOf(target, currentProgress + 1)
-                    willComplete = newProgress >= target
+            withContext(NonCancellable) {
+                val updated = logMutex.withLock {
+                    syncService?.markLogEdited(habit.id, dateString)
+                    val current = habitDao.getLog(habit.id, dateString)
+                        ?: HabitLog(habitId = habit.id, dateString = dateString)
+                    change(current).also { habitDao.insertOrUpdateLog(it) }
                 }
-                willSlip = false
-            } else {
-                willComplete = !isDone
-                newProgress = if (willComplete) 1 else 0
-                willSlip = false
-            }
-
-            val newLog = HabitLog(
-                id = log?.id ?: java.util.UUID.randomUUID().toString(),
-                habitId = habit.id,
-                dateString = selectedDateString,
-                isCompleted = willComplete,
-                isSlip = willSlip,
-                isSkipped = false,
-                progressValue = newProgress,
-                memo = log?.memo ?: ""
-            )
-            habitDao.insertOrUpdateLog(newLog)
-            LocalJsonStore.save(context, habitDao)
-            if (willComplete) {
-                FirebaseAnalyticsHelper.logHabitCompleted(context, habit.habitType.name)
-            }
-            if (habit.memoAfterCompletion && (willComplete || willSlip)) {
-                memoText = newLog.memo
-                memoPromptTarget = habit to newLog
-            }
-
-            syncService?.let { service ->
-                if (service.isConfigured) {
-                    service.syncHabitLog(newLog)
-                    val isNowMet = isHabitMet(habit, newLog)
-                    val delta = when {
-                        !wasMet && isNowMet -> 1
-                        wasMet && !isNowMet -> -1
-                        else -> 0
-                    }
-                    val newlyDone = maxOf(0, completedCount + delta)
-                    val sched = maxOf(1, dateScheduledHabits.size)
-                    val updatedHabitLogs = logsByHabit[habit.id].orEmpty()
-                        .filterNot { it.dateString == selectedDateString } + newLog
-                    val maxStreak = activeHabits.maxOfOrNull { h ->
-                        val hLogs = if (h.id == habit.id) updatedHabitLogs else logsByHabit[h.id].orEmpty()
-                        StreakCalculator.calculateStreak(h, selectedDate, hLogs)
-                    } ?: 0
-                    service.syncDailyStats(
-                        completedCount = newlyDone,
-                        scheduledCount = sched,
-                        completionRate = newlyDone.toDouble() / sched,
-                        activeStreak = maxStreak
-                    )
+                onSaved(updated)
+                LocalJsonStore.save(context, habitDao)
+                syncService?.takeIf { it.isConfigured }?.let { service ->
+                    service.syncHabitLog(updated)
+                    service.syncTodayStats(habitDao)
                 }
             }
         }
     }
 
-    fun toggleSkipHabit(habit: Habit, log: HabitLog?) {
+    fun toggleHabitCompletion(habit: Habit, completeWhole: Boolean = false) {
+        val isQuit = habit.habitType == HabitType.QUIT
+        val target = maxOf(1, habit.targetValue)
+        if (prefs.getBoolean("haptics_enabled", true)) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+        updateLog(
+            habit = habit,
+            dateString = selectedDateString,
+            onSaved = { saved ->
+                if (saved.isCompleted) {
+                    FirebaseAnalyticsHelper.logHabitCompleted(context, habit.habitType.name)
+                }
+                if (habit.memoAfterCompletion && (saved.isCompleted || saved.isSlip)) {
+                    memoText = saved.memo
+                    memoPromptTarget = habit to saved
+                }
+            }
+        ) { log ->
+            if (isQuit) {
+                log.copy(isCompleted = false, isSlip = !log.isSlip, isSkipped = false, progressValue = 0)
+            } else {
+                val progress = when {
+                    log.isCompleted -> 0
+                    completeWhole -> target
+                    else -> minOf(target, log.progressValue + 1)
+                }
+                log.copy(
+                    isCompleted = progress >= target,
+                    isSlip = false,
+                    isSkipped = false,
+                    progressValue = progress
+                )
+            }
+        }
+    }
+
+    fun toggleSkipHabit(habit: Habit) {
         if (!isSubscribed) {
             onOpenPaywall()
             return
         }
-        scope.launch {
-            val nextSkip = !(log?.isSkipped == true)
-            val newLog = HabitLog(
-                id = log?.id ?: java.util.UUID.randomUUID().toString(),
-                habitId = habit.id,
-                dateString = selectedDateString,
-                isCompleted = false,
-                isSlip = false,
-                isSkipped = nextSkip,
-                progressValue = 0,
-                memo = log?.memo ?: ""
-            )
-            habitDao.insertOrUpdateLog(newLog)
-            LocalJsonStore.save(context, habitDao)
-            syncService?.let { service ->
-                if (service.isConfigured) service.syncHabitLog(newLog)
-            }
+        updateLog(habit, selectedDateString) { log ->
+            log.copy(isCompleted = false, isSlip = false, isSkipped = !log.isSkipped, progressValue = 0)
         }
     }
 
@@ -475,20 +455,27 @@ fun TodayScreen(
             // Center: Today Title + Selected Date + Count
             val isTodaySelected = selectedDate == LocalDate.now()
             val selectedDateLabel = remember(selectedDate) {
-                selectedDate.format(DateTimeFormatter.ofPattern("EEEE, MMM dd", Locale.getDefault()))
+                selectedDate.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault()))
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Text(
                     text = if (isTodaySelected) "Today" else selectedDateLabel,
                     fontSize = if (isTodaySelected) 20.sp else 17.sp,
                     fontWeight = FontWeight.Medium,
-                    color = PrimaryText
+                    color = PrimaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (isTodaySelected) "$selectedDateLabel · $completedCount / ${dateScheduledHabits.size}" else "$completedCount / ${dateScheduledHabits.size}",
-                    fontSize = 12.sp,
+                    text = if (isTodaySelected) "$selectedDateLabel · $completedCount/${countedHabits.size}" else "$completedCount/${countedHabits.size} met",
+                    fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
-                    color = CobaltBlue
+                    color = CobaltBlue,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -631,7 +618,9 @@ fun TodayScreen(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        val isAllClear = dateScheduledHabits.isNotEmpty() && completedCount == dateScheduledHabits.size
+        val isAllClear = countedHabits.isNotEmpty() &&
+            completedCount == countedHabits.size &&
+            !selectedDate.isAfter(LocalDate.now())
         val reducedMotion = rememberReducedMotion()
         AnimatedVisibility(
             visible = isAllClear && scheduledHabits.isNotEmpty(),
@@ -652,13 +641,13 @@ fun TodayScreen(
                 AllDoneCelebrationIllustration(size = 44.dp)
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "All clear for today!",
+                        text = if (selectedDate == LocalDate.now()) "All clear for today!" else "All clear for this day!",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = InverseText
                     )
                     Text(
-                        text = "$completedCount of ${dateScheduledHabits.size} habits completed cleanly.",
+                        text = "$completedCount of ${countedHabits.size} habits completed cleanly.",
                         fontSize = 12.sp,
                         color = InverseText.copy(alpha = 0.8f)
                     )
@@ -677,9 +666,14 @@ fun TodayScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     EmptyHabitsIllustration(size = 116.dp)
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text("No habits matching filter", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = SecondaryText)
+                    val (emptyTitle, emptyHint) = when {
+                        activeHabits.isEmpty() -> "No habits yet" to "Tap + to add your first habit"
+                        dateScheduledHabits.isEmpty() -> "Nothing scheduled" to "No habits are due on this day"
+                        else -> "No habits match" to "Adjust your search or filters"
+                    }
+                    Text(emptyTitle, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = SecondaryText)
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text("Tap + to add or adjust your filters", fontSize = 13.sp, color = MutedText)
+                    Text(emptyHint, fontSize = 13.sp, color = MutedText)
                 }
             }
         } else {
@@ -697,7 +691,8 @@ fun TodayScreen(
                     val habitLogs = logsByHabit[habit.id].orEmpty()
                     val streak = StreakCalculator.calculateStreak(habit, selectedDate, habitLogs)
                     val target = maxOf(1, habit.targetValue)
-                    val currentProgress = log?.progressValue ?: if (isDone) target else 0
+                    val currentProgress = if (isDone) target else (log?.progressValue ?: 0)
+                    val onSwipeCheckIn by rememberUpdatedState { toggleHabitCompletion(habit, completeWhole = true) }
 
                     var dragOffsetX by remember(habit.id, selectedDateString) { mutableFloatStateOf(0f) }
 
@@ -741,8 +736,9 @@ fun TodayScreen(
 
                         val rowBg by animateColorAsState(
                             targetValue = when {
-                                isSlip -> NegativeRed.copy(alpha = 0.08f)
-                                isDone || isCleanQuit -> CobaltBlue.copy(alpha = 0.07f)
+                                // Opaque tints, so the swipe backdrop never shows through the card
+                                isSlip -> NegativeRed.copy(alpha = 0.08f).compositeOver(PageGround)
+                                isDone || isCleanQuit -> CobaltBlue.copy(alpha = 0.07f).compositeOver(PageGround)
                                 else -> CardSurface
                             },
                             animationSpec = tween(durationMillis = AppMotion.STANDARD_MS, easing = AppMotion.UiEaseOut),
@@ -756,15 +752,16 @@ fun TodayScreen(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(rowBg)
                                 .animateContentSize(animationSpec = tween(durationMillis = AppMotion.STANDARD_MS, easing = AppMotion.UiEaseOut))
-                                .pointerInput(habit.id, selectedDateString, isDone, isSlip, log?.progressValue) {
+                                .pointerInput(habit.id, selectedDateString) {
+                                    val maxDrag = 120.dp.toPx()
+                                    val threshold = 52.dp.toPx()
                                     detectHorizontalDragGestures(
-                                        onHorizontalDrag = { _, dragAmount ->
-                                            dragOffsetX = (dragOffsetX + dragAmount).coerceIn(-160f, 160f)
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragOffsetX = (dragOffsetX + dragAmount).coerceIn(-maxDrag, maxDrag)
                                         },
                                         onDragEnd = {
-                                            if (kotlin.math.abs(dragOffsetX) >= 80f) {
-                                                toggleHabitCompletion(habit, log, isDone, isSlip, completeWhole = true)
-                                            }
+                                            if (kotlin.math.abs(dragOffsetX) >= threshold) onSwipeCheckIn()
                                             dragOffsetX = 0f
                                         },
                                         onDragCancel = { dragOffsetX = 0f }
@@ -775,7 +772,7 @@ fun TodayScreen(
                                         Modifier.pressScaleClickable(pressedScale = 0.985f) { editingHabit = habit }
                                     } else {
                                         Modifier.pressScaleClickable(pressedScale = 0.985f) {
-                                            toggleHabitCompletion(habit, log, isDone, isSlip)
+                                            toggleHabitCompletion(habit)
                                         }
                                     }
                                 )
@@ -988,7 +985,7 @@ fun TodayScreen(
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .background(PageGround)
                                                 .border(1.dp, Hairline, RoundedCornerShape(8.dp))
-                                                .clickable { toggleSkipHabit(habit, log) }
+                                                .clickable { toggleSkipHabit(habit) }
                                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -1050,11 +1047,7 @@ fun TodayScreen(
                                     isCompleted = isDone,
                                     isQuit = isQuit,
                                     isSlip = isSlip,
-                                    onClick = {
-                                        if (checkInMethod != "swipe") {
-                                            toggleHabitCompletion(habit, log, isDone, isSlip)
-                                        }
-                                    }
+                                    onClick = { toggleHabitCompletion(habit) }
                                 )
                             }
                         }
@@ -1105,11 +1098,7 @@ fun TodayScreen(
                 Button(
                     onClick = {
                         val note = memoText.trim()
-                        scope.launch {
-                            val updatedLog = log.copy(memo = note)
-                            habitDao.insertOrUpdateLog(updatedLog)
-                            LocalJsonStore.save(context, habitDao)
-                        }
+                        updateLog(habit, log.dateString) { it.copy(memo = note) }
                         memoPromptTarget = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
@@ -1131,24 +1120,14 @@ fun TodayScreen(
             habits = activeHabits,
             initialHabit = focusTimerHabit,
             onCompleteSession = { targetHabit, focusMinutes ->
-                scope.launch {
-                    val existing = habitDao.getLog(targetHabit.id, selectedDateString)
-                    val target = maxOf(1, targetHabit.targetValue)
-                    val newLog = HabitLog(
-                        id = existing?.id ?: java.util.UUID.randomUUID().toString(),
-                        habitId = targetHabit.id,
-                        dateString = selectedDateString,
+                updateLog(targetHabit, selectedDateString) { log ->
+                    log.copy(
                         isCompleted = true,
                         isSlip = false,
                         isSkipped = false,
-                        progressValue = target,
-                        memo = existing?.memo?.takeIf { it.isNotBlank() } ?: "Focused ${focusMinutes}m session"
+                        progressValue = maxOf(1, targetHabit.targetValue),
+                        memo = log.memo.ifBlank { "Focused ${focusMinutes}m session" }
                     )
-                    habitDao.insertOrUpdateLog(newLog)
-                    LocalJsonStore.save(context, habitDao)
-                    syncService?.let { service ->
-                        if (service.isConfigured) service.syncHabitLog(newLog)
-                    }
                 }
             },
             onDismiss = {
@@ -1164,23 +1143,10 @@ fun TodayScreen(
             logs = logsByHabit[detailHabit.id].orEmpty(),
             selectedDate = selectedDate,
             onSaveMemo = { noteText ->
-                scope.launch {
-                    val existing = habitDao.getLog(detailHabit.id, selectedDateString)
-                    val newLog = HabitLog(
-                        id = existing?.id ?: java.util.UUID.randomUUID().toString(),
-                        habitId = detailHabit.id,
-                        dateString = selectedDateString,
-                        isCompleted = existing?.isCompleted ?: false,
-                        isSlip = existing?.isSlip ?: false,
-                        isSkipped = existing?.isSkipped ?: false,
-                        progressValue = existing?.progressValue ?: 0,
-                        memo = noteText
-                    )
-                    habitDao.insertOrUpdateLog(newLog)
-                    LocalJsonStore.save(context, habitDao)
-                    syncService?.let { service ->
-                        if (service.isConfigured) service.syncHabitLog(newLog)
-                    }
+                // Nothing to store: don't leave an empty log behind
+                val hasLog = dailyLogs.any { it.habitId == detailHabit.id }
+                if (noteText.isNotEmpty() || hasLog) {
+                    updateLog(detailHabit, selectedDateString) { it.copy(memo = noteText) }
                 }
             },
             onStartTimer = {

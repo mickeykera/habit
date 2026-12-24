@@ -124,6 +124,12 @@ fun AddHabitDialog(
     val context = LocalContext.current
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
     val formScrollState = rememberScrollState()
+    val defaultHabitType = remember(context) {
+        HabitType.fromString(
+            context.getSharedPreferences("habit_tracker_prefs", android.content.Context.MODE_PRIVATE)
+                .getString("default_habit_type", "build") ?: "build"
+        )
+    }
 
     var showCustomForm by remember(existingHabit) { mutableStateOf(existingHabit != null) }
     var selectedPresetCategory by remember { mutableStateOf(HabitPresetCategory.POPULAR) }
@@ -149,7 +155,7 @@ fun AddHabitDialog(
     }
     var customTagInput by remember { mutableStateOf("") }
 
-    var habitType by remember(existingHabit) { mutableStateOf(existingHabit?.habitType ?: HabitType.BUILD) }
+    var habitType by remember(existingHabit) { mutableStateOf(existingHabit?.habitType ?: defaultHabitType) }
 
     var goalPeriodType by remember(existingHabit) { mutableStateOf(existingHabit?.goalPeriodType ?: "day") }
     var goalPeriodDaysText by remember(existingHabit) {
@@ -260,7 +266,8 @@ fun AddHabitDialog(
         description = ""
         customIcon = ""
         groupName = "General"
-        habitType = HabitType.BUILD
+        selectedTags = emptySet()
+        habitType = defaultHabitType
         goalPeriodType = "day"
         goalPeriodDaysText = "1"
         targetValue = 1
@@ -1203,8 +1210,7 @@ fun AddHabitDialog(
                                         label = "Alarm Sound",
                                         selected = reminderRingtoneUri == "alarm",
                                         onClick = {
-                                            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                                            reminderRingtoneUri = alarmUri?.toString() ?: "alarm"
+                                            reminderRingtoneUri = "alarm"
                                             reminderRingtoneName = "Alarm Sound"
                                         }
                                     )
@@ -1374,11 +1380,19 @@ fun AddHabitDialog(
                                     termDays
                                 }
                                 val today = LocalDate.now()
-                                val startStr = existingHabit?.startDateString?.takeIf { it.isNotBlank() } ?: today.toString()
-                                val endStr = if (resolvedTermDays > 0) {
-                                    runCatching { LocalDate.parse(startStr).plusDays(resolvedTermDays.toLong() - 1).toString() }.getOrDefault("")
-                                } else {
-                                    ""
+                                // Keep an existing habit's (possibly open) start date so its history still counts
+                                val startStr = existingHabit?.startDateString ?: today.toString()
+                                val endStr = when {
+                                    resolvedTermDays <= 0 -> ""
+                                    existingHabit != null &&
+                                        existingHabit.termDays == resolvedTermDays &&
+                                        existingHabit.endDateString.isNotBlank() -> existingHabit.endDateString
+                                    else -> {
+                                        val length = resolvedTermDays.toLong() - 1
+                                        val fromStart = runCatching { LocalDate.parse(startStr) }.getOrDefault(today).plusDays(length)
+                                        // A new term that would already be over runs from today instead
+                                        (if (fromStart.isBefore(today)) today.plusDays(length) else fromStart).toString()
+                                    }
                                 }
 
                                 val resultHabit = (existingHabit ?: Habit(title = title.trim())).copy(
@@ -1653,7 +1667,7 @@ private fun HabitIconPickerDialog(
                         ) {
                             OutlinedTextField(
                                 value = customEmojiText,
-                                onValueChange = { customEmojiText = it.take(4) },
+                                onValueChange = { customEmojiText = it.take(16) },
                                 label = { Text("Any Emoji") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)

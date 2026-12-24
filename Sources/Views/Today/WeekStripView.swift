@@ -113,8 +113,13 @@ struct WeekStripView: View {
                 }
         )
         .onChange(of: selectedDate) { _, newValue in
-            let today = calendar.startOfDay(for: Date.now)
-            let weekDiff = calendar.dateComponents([.weekOfYear], from: today, to: newValue).weekOfYear ?? 0
+            // Compare week starts: Sunday to Monday is one day but already another week
+            let dayDiff = calendar.dateComponents(
+                [.day],
+                from: DayKey.weekStart(for: .now),
+                to: DayKey.weekStart(for: newValue)
+            ).day ?? 0
+            let weekDiff = dayDiff / 7
             if weekDiff != weekOffset {
                 weekOffset = weekDiff
             }

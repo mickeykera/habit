@@ -1,5 +1,7 @@
 package com.habittracker.app.ui.today
 
+import androidx.compose.runtime.mutableLongStateOf
+import android.os.SystemClock
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -86,13 +88,13 @@ fun FocusTimerDialog(
     var remainingSeconds by remember { mutableIntStateOf(15 * 60) }
     var isRunning by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isRunning, remainingSeconds) {
-        if (isRunning && remainingSeconds > 0) {
-            delay(1000L)
-            remainingSeconds--
-            if (remainingSeconds == 0) {
-                isRunning = false
-            }
+    // Counts down to a fixed end time, so the timer stays right while the app is in the background
+    var endsAtMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(isRunning, endsAtMs) {
+        while (isRunning) {
+            val leftMs = endsAtMs - SystemClock.elapsedRealtime()
+            remainingSeconds = ((leftMs + 999L) / 1000L).toInt().coerceAtLeast(0)
+            if (remainingSeconds == 0) isRunning = false else delay(200L)
         }
     }
 
@@ -263,6 +265,7 @@ fun FocusTimerDialog(
                             if (remainingSeconds == 0) {
                                 remainingSeconds = selectedMinutes * 60
                             }
+                            endsAtMs = SystemClock.elapsedRealtime() + remainingSeconds * 1000L
                             isRunning = !isRunning
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
@@ -286,6 +289,7 @@ fun FocusTimerDialog(
                         onClick = {
                             selectedMinutes += 5
                             remainingSeconds += 5 * 60
+                            endsAtMs += 5 * 60 * 1000L
                         },
                         shape = CircleShape
                     ) {

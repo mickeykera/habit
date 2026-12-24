@@ -1,5 +1,12 @@
 package com.habittracker.app.ui.calendar
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextOverflow
+import com.habittracker.app.domain.HabitDayEvaluator
+import com.habittracker.app.domain.DayStatus
+import com.habittracker.app.domain.CompletionTally
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -107,81 +114,40 @@ fun CalendarScreen(
     }
 
     val logsByHabit = remember(allLogs) { allLogs.groupBy { it.habitId } }
-    val logsByHabitDate = remember(allLogs) {
-        allLogs.associateBy { it.habitId to it.dateString }
-    }
-    val today = remember { LocalDate.now() }
-
-    fun isCompletedOnDate(habit: Habit, date: LocalDate): Boolean {
-        val log = logsByHabitDate[habit.id to date.toString()]
-        if (habit.habitType == HabitType.QUIT) {
-            if (log?.isSlip == true) return false
-            val createdDate = Instant.ofEpochMilli(habit.createdAt).atZone(ZoneId.systemDefault()).toLocalDate()
-            if (date.isBefore(createdDate) && log == null) return false
-            if (date.isAfter(today)) return false
-            return true
-        }
-        return log?.isCompleted == true
+    val today = LocalDate.now()
+    val evaluators = remember(filteredHabits, logsByHabit, today) {
+        filteredHabits.map { HabitDayEvaluator(it, logsByHabit[it.id].orEmpty(), today) }
     }
 
-    fun hasSlipOnDate(habit: Habit, date: LocalDate): Boolean {
-        if (habit.habitType != HabitType.QUIT) return false
-        return logsByHabitDate[habit.id to date.toString()]?.isSlip == true
-    }
+    val stats = remember(evaluators, currentMonth) {
+        val monthDates = (1..daysInMonth).map { currentMonth.atDay(it) }
+        val dailyTallies = monthDates.map { CompletionTally.of(evaluators, listOf(it)) }
+        val monthDone = dailyTallies.sumOf { it.done }
+        val monthScheduled = dailyTallies.sumOf { it.scheduled }
 
-    fun completionRateForDate(date: LocalDate): Double {
-        val scheduled = filteredHabits.filter { it.isScheduledOnDate(date) }
-        if (scheduled.isEmpty()) return 0.0
-        val done = scheduled.count { isCompletedOnDate(it, date) }
-        return done.toDouble() / scheduled.size
-    }
+        val firstTracked = evaluators.minOfOrNull { it.trackingStart } ?: today
+        val allDates = generateSequence(firstTracked) { it.plusDays(1) }.takeWhile { !it.isAfter(today) }.toList()
 
-    val stats = remember(filteredHabits, allLogs, currentMonth) {
-        var totalScheduled = 0
-        var totalDone = 0
-        var perfectDays = 0
-
-        for (dayNum in 1..daysInMonth) {
-            val date = currentMonth.atDay(dayNum)
-            val scheduled = filteredHabits.filter { it.isScheduledOnDate(date) }
-            if (scheduled.isNotEmpty()) {
-                totalScheduled += scheduled.size
-                val done = scheduled.count { isCompletedOnDate(it, date) }
-                totalDone += done
-                if (done == scheduled.size) perfectDays++
-            }
-        }
-
-        val monthlyRate = if (totalScheduled > 0) totalDone.toDouble() / totalScheduled else 0.0
-        val filteredIds = filteredHabits.map { it.id }.toSet()
-        val relevantLogs = allLogs.filter { it.habitId in filteredIds }
-        val overallDone = relevantLogs.count { log ->
-            val h = filteredHabits.firstOrNull { it.id == log.habitId }
-            if (h?.habitType == HabitType.QUIT) !log.isSlip else log.isCompleted
-        }
-        val overallRate = if (relevantLogs.isEmpty()) monthlyRate else overallDone.toDouble() / relevantLogs.size
-        val bestStreak = filteredHabits.maxOfOrNull { h ->
-            StreakCalculator.calculateStreak(h, LocalDate.now(), logsByHabit[h.id].orEmpty())
-        } ?: 0
-        val dailyAverage = totalDone.toDouble() / maxOf(1, daysInMonth)
+        // Average over the days of this month that were actually tracked, not the ones still ahead
+        val trackedDays = monthDates.count { !it.isAfter(today) && !it.isBefore(firstTracked) }
 
         CalendarComputedStats(
-            monthlyRate = monthlyRate,
-            overallRate = overallRate,
-            bestStreak = bestStreak,
-            perfectDays = perfectDays,
-            habitsDone = totalDone,
-            dailyAverage = dailyAverage
+            monthlyRate = CompletionTally(monthDone, monthScheduled).rate,
+            overallRate = CompletionTally.of(evaluators, allDates).rate,
+            bestStreak = evaluators.maxOfOrNull { days ->
+                StreakCalculator.calculateBestStreak(days.habit, today, logsByHabit[days.habit.id].orEmpty())
+            } ?: 0,
+            perfectDays = dailyTallies.count { it.scheduled > 0 && it.done == it.scheduled },
+            habitsDone = monthDone,
+            dailyAverage = monthDone.toDouble() / maxOf(1, trackedDays)
         )
     }
 
-    val completedHabitsForSelectedDay = remember(filteredHabits, logsByHabitDate, selectedDay) {
-        filteredHabits.filter { habit ->
-            habit.isScheduledOnDate(selectedDay) && isCompletedOnDate(habit, selectedDay)
-        }
+    val completedHabitsForSelectedDay = remember(evaluators, selectedDay) {
+        evaluators.filter { it.statusOn(selectedDay) == DayStatus.COMPLETED }.map { it.habit }
     }
-    val slippedHabitsForSelectedDay = remember(filteredHabits, logsByHabitDate, selectedDay) {
-        filteredHabits.filter { habit -> hasSlipOnDate(habit, selectedDay) }
+    val slippedHabitsForSelectedDay = remember(evaluators, selectedDay) {
+        evaluators.filter { it.statusOn(selectedDay) == DayStatus.SLIPPED }.map { it.habit }
     }
 
     Column(
@@ -236,7 +202,10 @@ fun CalendarScreen(
                         text = if (selectedHabitId != null) (habits.find { it.id == selectedHabitId }?.title ?: "Habit") else scopeFilter,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium,
-                        color = PrimaryText
+                        color = PrimaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 180.dp)
                     )
                     Spacer(modifier = Modifier.size(4.dp))
                     Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = MutedText, modifier = Modifier.size(14.dp))
@@ -352,7 +321,14 @@ fun CalendarScreen(
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
                 dayNames.forEach {
-                    Text(it, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MutedText)
+                    Text(
+                        text = it,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MutedText,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.width(32.dp)
+                    )
                 }
             }
 
@@ -372,8 +348,8 @@ fun CalendarScreen(
                             val dayNum = cellIndex - leadingEmptyDays + 1
                             val date = currentMonth.atDay(dayNum)
                             val isSel = selectedDay == date
-                            val isToday = date == LocalDate.now()
-                            val rate = completionRateForDate(date)
+                            val isToday = date == today
+                            val rate = CompletionTally.of(evaluators, listOf(date)).rate
                             val isDone = rate >= 0.001
                             val isPerfect = rate >= 0.999
 
@@ -536,7 +512,12 @@ fun CalendarScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Done Today", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = PrimaryText)
+                Text(
+                    text = if (selectedDay == today) "Done Today" else "Done on ${selectedDay.format(DateTimeFormatter.ofPattern("MMM d"))}",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = PrimaryText
+                )
                 Text("${completedHabitsForSelectedDay.size} completed", fontSize = 12.sp, color = MutedText)
             }
             Spacer(modifier = Modifier.height(8.dp))

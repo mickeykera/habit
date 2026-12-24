@@ -1,5 +1,16 @@
 package com.habittracker.app
 
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.delay
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import android.content.SharedPreferences
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -56,7 +67,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -187,18 +197,18 @@ fun MainScreen(
     var isSafeLockUnlocked by remember {
         mutableStateOf(!SecurityHelper.isLockActive(prefs))
     }
-    var safeLockAttempt by remember { mutableStateOf("") }
-    var safeLockError by remember { mutableStateOf(false) }
-    var safeLockFailures by remember { mutableIntStateOf(0) }
-    var safeLockCooldownUntilMs by remember { mutableLongStateOf(0L) }
 
     DisposableEffect(context) {
         val owner = context as? LifecycleOwner
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && SecurityHelper.isLockActive(prefs)) {
                 isSafeLockUnlocked = false
-                safeLockAttempt = ""
-                safeLockError = false
+            }
+            if (event == Lifecycle.Event.ON_START && syncService.isConfigured && syncService.isAuthenticated) {
+                scope.launch {
+                    syncService.syncOnReturn(habitDao)
+                    ReminderScheduler.rescheduleAll(context, habitDao)
+                }
             }
         }
         owner?.lifecycle?.addObserver(observer)
@@ -213,11 +223,15 @@ fun MainScreen(
 
     fun commitNewHabit(newHabit: Habit) {
         scope.launch {
-            habitDao.insertHabit(newHabit)
-            ReminderScheduler.scheduleHabitReminder(context, newHabit)
+            // New habits go to the end of the list
+            val nextOrder = (habitDao.getAllHabits().maxOfOrNull { it.sortOrder } ?: -1) + 1
+            val habit = newHabit.copy(sortOrder = nextOrder)
+            habitDao.insertHabit(habit)
+            ReminderScheduler.scheduleHabitReminder(context, habit)
             LocalJsonStore.save(context, habitDao)
             if (syncService.isConfigured) {
-                syncService.syncHabit(newHabit)
+                syncService.syncHabit(habit)
+                syncService.syncTodayStats(habitDao)
             }
         }
     }
@@ -240,17 +254,21 @@ fun MainScreen(
         NavItem("Settings", Icons.Default.Settings)
     )
 
+    val isLocked = !isSafeLockUnlocked && SecurityHelper.isLockActive(prefs)
+
     Scaffold(
         topBar = {
             if (!isSubscribed) {
-                BannerAdBar(
-                    isSubscribed = false,
-                    onUpgradeClick = { showPaywallDialog = true }
-                )
+                Box(modifier = Modifier.statusBarsPadding()) {
+                    BannerAdBar(
+                        isSubscribed = false,
+                        onUpgradeClick = { showPaywallDialog = true }
+                    )
+                }
             }
         },
         bottomBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -377,7 +395,7 @@ fun MainScreen(
             )
         }
 
-        if (showCheckInMethodPrompt) {
+        if (showCheckInMethodPrompt && !isLocked) {
             CheckInMethodDialog(
                 initialMethod = prefs.getString("check_in_method", "tap") ?: "tap",
                 onSelect = { chosen ->
@@ -418,81 +436,108 @@ fun MainScreen(
                 onDismiss = { showPaywallDialog = false }
             )
         }
+    }
 
-        if (!isSafeLockUnlocked && SecurityHelper.isLockActive(prefs)) {
+    if (isLocked) {
+        // A window of its own covers the bars and any open dialog, while the screens underneath
+        // keep their state (a picked file or a half-written habit survives locking).
+        Dialog(
+            onDismissRequest = { (context as? android.app.Activity)?.moveTaskToBack(true) },
+            properties = DialogProperties(
+                dismissOnClickOutside = false,
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            SafeLockScreen(prefs = prefs, onUnlocked = { isSafeLockUnlocked = true })
+        }
+    }
+}
+
+@Composable
+private fun SafeLockScreen(prefs: SharedPreferences, onUnlocked: () -> Unit) {
+    var attempt by remember { mutableStateOf("") }
+    var showError by remember { mutableStateOf(false) }
+    // Persisted, so restarting the app doesn't reset the attempt limit
+    var failures by remember { mutableIntStateOf(prefs.getInt("safe_lock_failures", 0)) }
+    var cooldownUntilMs by remember { mutableLongStateOf(prefs.getLong("safe_lock_cooldown_until", 0L)) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val isCoolingDown = nowMs < cooldownUntilMs
+
+    LaunchedEffect(cooldownUntilMs) {
+        while (System.currentTimeMillis() < cooldownUntilMs) {
+            nowMs = System.currentTimeMillis()
+            delay(250L)
+        }
+        nowMs = System.currentTimeMillis()
+    }
+
+    fun submit() {
+        if (System.currentTimeMillis() < cooldownUntilMs) return
+        if (SecurityHelper.verifyPin(prefs, attempt)) {
+            prefs.edit().remove("safe_lock_failures").remove("safe_lock_cooldown_until").apply()
+            onUnlocked()
+            return
+        }
+        failures += 1
+        showError = true
+        attempt = ""
+        if (failures >= 5) {
+            failures = 0
+            cooldownUntilMs = System.currentTimeMillis() + 30_000L
+        }
+        prefs.edit()
+            .putInt("safe_lock_failures", failures)
+            .putLong("safe_lock_cooldown_until", cooldownUntilMs)
+            .apply()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PageGround)
+            .safeDrawingPadding(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(PageGround)
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                event.changes.forEach { it.consume() }
-                            }
-                        }
-                    },
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(NavySurface),
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .clip(CircleShape)
-                            .background(NavySurface),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = ElectricBlueBright, modifier = Modifier.size(32.dp))
-                    }
-                    Text("SafeLock", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = com.habittracker.app.theme.PrimaryText)
-                    Text("Enter your 4-digit PIN to unlock HabitTracker", fontSize = 13.sp, color = MutedText)
-                    OutlinedTextField(
-                        value = safeLockAttempt,
-                        onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) safeLockAttempt = it },
-                        label = { Text("4-digit PIN") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.width(180.dp)
-                    )
-                    val nowMs = System.currentTimeMillis()
-                    if (nowMs < safeLockCooldownUntilMs) {
-                        val secs = ((safeLockCooldownUntilMs - nowMs) / 1000L) + 1L
-                        Text("Too many attempts. Try again in ${secs}s", fontSize = 12.sp, color = com.habittracker.app.theme.NegativeRed)
-                    } else if (safeLockError) {
-                        Text("Incorrect PIN", fontSize = 12.sp, color = com.habittracker.app.theme.NegativeRed)
-                    }
-                    Button(
-                        onClick = {
-                            val currentNow = System.currentTimeMillis()
-                            if (currentNow < safeLockCooldownUntilMs) {
-                                return@Button
-                            }
-                            if (SecurityHelper.verifyPin(prefs, safeLockAttempt)) {
-                                isSafeLockUnlocked = true
-                                safeLockError = false
-                                safeLockFailures = 0
-                                safeLockCooldownUntilMs = 0L
-                                safeLockAttempt = ""
-                            } else {
-                                safeLockFailures += 1
-                                safeLockError = true
-                                safeLockAttempt = ""
-                                if (safeLockFailures >= 5) {
-                                    safeLockCooldownUntilMs = currentNow + 30_000L
-                                    safeLockFailures = 0
-                                }
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
-                        shape = CircleShape
-                    ) {
-                        Text("Unlock", color = CobaltLabel)
-                    }
-                }
+                Icon(Icons.Default.Lock, contentDescription = null, tint = ElectricBlueBright, modifier = Modifier.size(32.dp))
+            }
+            Text("SafeLock", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = com.habittracker.app.theme.PrimaryText)
+            Text("Enter your 4-digit PIN to unlock HabitTracker", fontSize = 13.sp, color = MutedText)
+            OutlinedTextField(
+                value = attempt,
+                onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) attempt = it },
+                label = { Text("4-digit PIN") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                modifier = Modifier.width(180.dp)
+            )
+            if (isCoolingDown) {
+                val secs = (cooldownUntilMs - nowMs + 999L) / 1000L
+                Text("Too many attempts. Try again in ${secs}s", fontSize = 12.sp, color = com.habittracker.app.theme.NegativeRed)
+            } else if (showError) {
+                Text("Incorrect PIN", fontSize = 12.sp, color = com.habittracker.app.theme.NegativeRed)
+            }
+            Button(
+                onClick = { submit() },
+                enabled = !isCoolingDown && attempt.length == 4,
+                colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
+                shape = CircleShape
+            ) {
+                Text("Unlock", color = CobaltLabel)
             }
         }
     }

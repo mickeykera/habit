@@ -7,83 +7,152 @@ struct HabitMilestone: Identifiable, Sendable {
     let isUnlocked: Bool
 }
 
+/// How a single calendar day counts for a habit in streaks, rates, and reports.
+enum DayStatus: Sendable {
+    /// Build habit checked in, or quit habit stayed clean.
+    case completed
+    /// Quit habit with a logged slip.
+    case slipped
+    /// Explicitly skipped: neither helps nor hurts.
+    case skipped
+    /// Was due and not done (includes today while it is still open).
+    case missed
+    /// Not due: off-schedule, in the future, before tracking began, or a spare "times per week" day.
+    case notScheduled
+
+    /// Whether the day belongs in the denominator of a completion rate.
+    var isCounted: Bool {
+        switch self {
+        case .completed, .slipped, .missed: true
+        case .skipped, .notScheduled: false
+        }
+    }
+}
+
+/// Single source of truth for what happened with `habit` on any given day.
+struct HabitDayEvaluator {
+    let habit: Habit
+    let today: Date
+    /// First day that counts: the creation day, or an earlier back-filled check-in.
+    let trackingStart: Date
+
+    private let logsByDay: [Date: HabitLog]
+    private let calendar = Calendar.current
+
+    init(habit: Habit, logs: [HabitLog], today: Date = .now) {
+        let calendar = Calendar.current
+        var logsByDay: [Date: HabitLog] = [:]
+        for log in logs {
+            logsByDay[calendar.startOfDay(for: log.date)] = log
+        }
+        let createdDay = calendar.startOfDay(for: habit.createdAt)
+        let earliest = logsByDay
+            .filter { $0.value.isCompleted || $0.value.isSlip || $0.value.isSkipped || $0.value.progressValue > 0 }
+            .keys
+            .min()
+
+        self.habit = habit
+        self.today = calendar.startOfDay(for: today)
+        self.trackingStart = min(createdDay, earliest ?? createdDay)
+        self.logsByDay = logsByDay
+    }
+
+    func status(on date: Date) -> DayStatus {
+        let day = calendar.startOfDay(for: date)
+        let log = logsByDay[day]
+        if habit.type == .quit {
+            if log?.isSlip == true { return .slipped }
+            if !isDue(day) { return .notScheduled }
+            return log?.isSkipped == true ? .skipped : .completed
+        }
+        if log?.isCompleted == true { return .completed }
+        if log?.isSkipped == true && habit.isScheduled(on: day) { return .skipped }
+        if !isDue(day) || isSpareWeeklyDay(day) { return .notScheduled }
+        return .missed
+    }
+
+    private func isDue(_ day: Date) -> Bool {
+        day <= today && day >= trackingStart && habit.isScheduled(on: day)
+    }
+
+    /// A "3 times per week" habit has 4 spare days each Monday-based week. The first open days
+    /// use up that allowance; only once it is gone does an open day count as missed.
+    private func isSpareWeeklyDay(_ day: Date) -> Bool {
+        guard habit.taskDaysMode == "times_per_week" else { return false }
+        let spareDays = 7 - min(7, max(1, habit.taskFrequencyCount))
+        let daysSinceMonday = (calendar.component(.weekday, from: day) + 5) % 7
+        var openDays = 0
+        for offset in 0...daysSinceMonday {
+            guard let cursor = calendar.date(byAdding: .day, value: -offset, to: day) else { continue }
+            let log = logsByDay[calendar.startOfDay(for: cursor)]
+            if isDue(cursor) && log?.isCompleted != true && log?.isSkipped != true {
+                openDays += 1
+            }
+        }
+        return openDays <= spareDays
+    }
+}
+
+/// Completed vs. counted days, summed over any set of habits and dates.
+struct CompletionTally: Equatable, Sendable {
+    var done = 0
+    var scheduled = 0
+
+    var rate: Double { scheduled > 0 ? Double(done) / Double(scheduled) : 0 }
+    var percent: Int { Int((rate * 100).rounded()) }
+    var isPerfect: Bool { scheduled > 0 && done == scheduled }
+
+    init(done: Int = 0, scheduled: Int = 0) {
+        self.done = done
+        self.scheduled = scheduled
+    }
+
+    init(_ statuses: [DayStatus]) {
+        done = statuses.filter { $0 == .completed }.count
+        scheduled = statuses.filter(\.isCounted).count
+    }
+
+    init(_ evaluators: [HabitDayEvaluator], on dates: [Date]) {
+        for evaluator in evaluators {
+            for date in dates {
+                let status = evaluator.status(on: date)
+                if status.isCounted { scheduled += 1 }
+                if status == .completed { done += 1 }
+            }
+        }
+    }
+
+    static func + (lhs: CompletionTally, rhs: CompletionTally) -> CompletionTally {
+        CompletionTally(done: lhs.done + rhs.done, scheduled: lhs.scheduled + rhs.scheduled)
+    }
+}
+
 enum StreakCalculator: Sendable {
-    /// Calculate the current streak for a habit as of a given date.
-    ///
-    /// - **Build** habits: count consecutive scheduled days backward from `date`
-    ///   where a completed log exists. If today is scheduled and not yet completed,
-    ///   the existing streak from the prior scheduled day is preserved (completing
-    ///   today advances the streak). If a prior scheduled day was missed, the streak is 0.
-    /// - **Quit** habits: count consecutive scheduled days backward from `date`
-    ///   where no slip was logged (a missing log counts as clean/stayed clean).
-    ///   A slip immediately resets the streak to 0.
+    private static let maxDays = 3660
+
+    /// Consecutive completed days ending at `date`. Skipped, unscheduled, and spare weekly days
+    /// are neutral, and today does not break the streak while it is still open.
     static func currentStreak(
         for habit: Habit,
         asOf date: Date,
         logs: [HabitLog]
     ) -> Int {
         let calendar = Calendar.current
-
-        // Index logs by start-of-day for O(1) lookups.
-        var logsByDate: [Date: HabitLog] = [:]
-        for log in logs {
-            let day = calendar.startOfDay(for: log.date)
-            logsByDate[day] = log
-        }
-
+        let days = HabitDayEvaluator(habit: habit, logs: logs)
+        var cursor = min(calendar.startOfDay(for: date), days.today)
         var streak = 0
-        var currentDate = calendar.startOfDay(for: date)
-        let isEvaluatingToday = calendar.isDateInToday(currentDate)
 
-        let createdDay = calendar.startOfDay(for: habit.createdAt)
-        let earliestLogDay = logs.map { calendar.startOfDay(for: $0.date) }.min()
-        let quitStartDay = min(createdDay, earliestLogDay ?? createdDay)
-
-        // For build habits, today is in progress: an incomplete status today does not wipe
-        // yesterday's established streak yet.
-        var allowIncompleteToday = isEvaluatingToday
-
-        for _ in 0..<1000 {
-            if habit.type == .quit && currentDate < quitStartDay {
-                return streak
+        for _ in 0..<maxDays {
+            guard cursor >= days.trackingStart else { break }
+            switch days.status(on: cursor) {
+            case .completed: streak += 1
+            case .slipped: return streak
+            case .missed: if cursor != days.today { return streak }
+            case .skipped, .notScheduled: break
             }
-
-            if habit.isScheduled(on: currentDate) {
-                let log = logsByDate[currentDate]
-
-                switch habit.type {
-                case .build:
-                    if log?.isCompleted == true {
-                        streak += 1
-                        allowIncompleteToday = false
-                    } else if log?.isSkipped == true {
-                        // Skipped day preserves streak without breaking
-                        allowIncompleteToday = false
-                    } else if allowIncompleteToday {
-                        // Today is still underway; examine prior scheduled days without breaking yet
-                        allowIncompleteToday = false
-                    } else {
-                        // A past scheduled day was missed — streak stops here
-                        return streak
-                    }
-
-                case .quit:
-                    if log?.isSlip == true {
-                        // Logged a slip — streak breaks immediately
-                        return streak
-                    } else {
-                        // Stayed clean (or default clean)
-                        streak += 1
-                    }
-                }
-            }
-
-            guard let previousDay = calendar.date(byAdding: .day, value: -1, to: currentDate) else {
-                break
-            }
-            currentDate = previousDay
+            guard let previous = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+            cursor = calendar.startOfDay(for: previous)
         }
-
         return streak
     }
 
@@ -94,40 +163,20 @@ enum StreakCalculator: Sendable {
         logs: [HabitLog]
     ) -> Int {
         let calendar = Calendar.current
-        var logsByDate: [Date: HabitLog] = [:]
-        for log in logs {
-            logsByDate[calendar.startOfDay(for: log.date)] = log
-        }
-
-        let createdDay = calendar.startOfDay(for: habit.createdAt)
-        let earliestLogDay = logs.map { calendar.startOfDay(for: $0.date) }.min()
-        let startBound = min(createdDay, earliestLogDay ?? createdDay)
-
+        let days = HabitDayEvaluator(habit: habit, logs: logs)
         var samples: [Double] = []
-        var cursor = calendar.startOfDay(for: date)
+        var cursor = min(calendar.startOfDay(for: date), days.today)
 
-        for i in 0..<60 {
-            if cursor < startBound && logsByDate[cursor] == nil { break }
-            if habit.isScheduled(on: cursor) {
-                let log = logsByDate[cursor]
-                switch habit.type {
-                case .build:
-                    if log?.isCompleted == true {
-                        samples.append(1.0)
-                    } else if log?.isSkipped == true {
-                        break
-                    } else if i == 0 && log == nil {
-                        break
-                    } else {
-                        samples.append(0.0)
-                    }
-                case .quit:
-                    samples.append(log?.isSlip == true ? 0.0 : 1.0)
-                }
+        for _ in 0..<180 {
+            guard cursor >= days.trackingStart, samples.count < 30 else { break }
+            switch days.status(on: cursor) {
+            case .completed: samples.append(1)
+            case .slipped: samples.append(0)
+            case .missed: if cursor != days.today { samples.append(0) }
+            case .skipped, .notScheduled: break
             }
-            if samples.count >= 30 { break }
-            guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
-            cursor = prev
+            guard let previous = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+            cursor = calendar.startOfDay(for: previous)
         }
 
         guard !samples.isEmpty else { return 0 }
@@ -147,32 +196,24 @@ enum StreakCalculator: Sendable {
         logs: [HabitLog]
     ) -> Int {
         let calendar = Calendar.current
-        var logsByDate: [Date: HabitLog] = [:]
-        for log in logs {
-            logsByDate[calendar.startOfDay(for: log.date)] = log
-        }
-
-        let createdDay = calendar.startOfDay(for: habit.createdAt)
-        let earliestLogDay = logs.map { calendar.startOfDay(for: $0.date) }.min()
-        var cursor = min(createdDay, earliestLogDay ?? createdDay)
-        let endDay = calendar.startOfDay(for: date)
-
+        let days = HabitDayEvaluator(habit: habit, logs: logs)
+        let end = min(calendar.startOfDay(for: date), days.today)
+        let earliest = calendar.date(byAdding: .day, value: -maxDays, to: end) ?? days.trackingStart
+        var cursor = max(days.trackingStart, calendar.startOfDay(for: earliest))
         var best = 0
         var run = 0
-        while cursor <= endDay {
-            if habit.isScheduled(on: cursor) {
-                let log = logsByDate[cursor]
-                let met = habit.type == .quit ? (log?.isSlip != true) : (log?.isCompleted == true)
-                let skipped = habit.type == .build && (log?.isSkipped == true)
-                if met {
-                    run += 1
-                    if run > best { best = run }
-                } else if !skipped {
-                    run = 0
-                }
+
+        while cursor <= end {
+            switch days.status(on: cursor) {
+            case .completed:
+                run += 1
+                best = max(best, run)
+            case .slipped: run = 0
+            case .missed: if cursor != days.today { run = 0 }
+            case .skipped, .notScheduled: break
             }
             guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
-            cursor = next
+            cursor = calendar.startOfDay(for: next)
         }
         return best
     }

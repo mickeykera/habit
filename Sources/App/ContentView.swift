@@ -45,11 +45,12 @@ struct ContentView: View {
     @AppStorage("wallpaperTheme") private var wallpaperTheme: String = "default"
     @AppStorage("safeLockEnabled") private var safeLockEnabled: Bool = false
     @State private var showCheckInPrompt = false
-    @State private var isSafeLockUnlocked = false
-    @State private var safeLockAttempt = ""
-    @State private var safeLockError = false
-    @State private var safeLockFailures = 0
-    @State private var safeLockCooldownUntil: Date? = nil
+    @State private var isSafeLockUnlocked = !SafeLockHelper.isLockActive
+    @State private var safeLockWindow = SafeLockWindow()
+
+    private var isLocked: Bool {
+        safeLockEnabled && !isSafeLockUnlocked && SafeLockHelper.isLockActive
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -111,71 +112,16 @@ struct ContentView: View {
         .background(Color.pageGround.ignoresSafeArea())
         .id("wallpaper-\(wallpaperTheme)")
         .overlay {
-            if safeLockEnabled && SafeLockHelper.isLockActive && !isSafeLockUnlocked {
-                ZStack {
-                    Color.pageGround.ignoresSafeArea()
-                    VStack(spacing: 16) {
-                        ZStack {
-                            Circle()
-                                .fill(Color.navySurface)
-                                .frame(width: 72, height: 72)
-
-                            Image(systemName: "lock.shield.fill")
-                                .font(.system(size: 32))
-                                .foregroundStyle(Color.electricBlueBright)
-                        }
-                        Text("SafeLock")
-                            .font(.hostGrotesk(.bold, size: 22))
-                            .foregroundStyle(Color.primaryText)
-                        Text("Enter your 4-digit PIN to unlock HabitTracker")
-                            .font(.hostGrotesk(.regular, size: 13))
-                            .foregroundStyle(Color.mutedText)
-                        SecureField("4-digit PIN", text: $safeLockAttempt)
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.center)
-                            .padding(12)
-                            .frame(width: 160)
-                            .background(Color.cardSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                        if let cooldown = safeLockCooldownUntil, cooldown > .now {
-                            let secs = Int(ceil(cooldown.timeIntervalSinceNow))
-                            Text("Too many attempts. Try again in \(secs)s")
-                                .font(.hostGrotesk(.medium, size: 12))
-                                .foregroundStyle(Color.negativeRed)
-                        } else if safeLockError {
-                            Text("Incorrect PIN")
-                                .font(.hostGrotesk(.medium, size: 12))
-                                .foregroundStyle(Color.negativeRed)
-                        }
-                        Button("Unlock") {
-                            if let cooldown = safeLockCooldownUntil, cooldown > .now {
-                                return
-                            }
-                            if SafeLockHelper.verify(attempt: safeLockAttempt) {
-                                isSafeLockUnlocked = true
-                                safeLockError = false
-                                safeLockFailures = 0
-                                safeLockCooldownUntil = nil
-                                safeLockAttempt = ""
-                            } else {
-                                safeLockFailures += 1
-                                safeLockError = true
-                                safeLockAttempt = ""
-                                if safeLockFailures >= 5 {
-                                    safeLockCooldownUntil = Date.now.addingTimeInterval(30)
-                                    safeLockFailures = 0
-                                }
-                            }
-                        }
-                        .font(.hostGrotesk(.semibold, size: 15))
-                        .foregroundStyle(Color.cobaltLabel)
-                        .padding(.horizontal, 28)
-                        .padding(.vertical, 10)
-                        .background(Color.cobaltBlue)
-                        .clipShape(Capsule())
-                    }
-                    .padding(24)
-                }
+            if isLocked {
+                SafeLockScreen { isSafeLockUnlocked = true }
+            }
+        }
+        // Sheets are drawn above the overlay, so the lock also gets a window of its own on top
+        .onChange(of: isLocked, initial: true) { _, locked in
+            if locked {
+                safeLockWindow.show { isSafeLockUnlocked = true }
+            } else {
+                safeLockWindow.hide()
             }
         }
         .sheet(isPresented: $showAddHabitSheet) {
@@ -209,11 +155,13 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background && SafeLockHelper.isLockActive {
                 isSafeLockUnlocked = false
-                safeLockAttempt = ""
-                safeLockError = false
             } else if phase == .active {
+                if isLocked { safeLockWindow.show { isSafeLockUnlocked = true } }
                 Task {
                     await subscriptionManager.updateEntitlements(syncService: syncService)
+                    let sheetIsOpen = AdManager.topViewController()?.presentingViewController != nil
+                    await syncService.syncOnReturn(modelContext: modelContext, removingDeleted: !sheetIsOpen)
+                    ReminderManager.rescheduleAll(modelContext: modelContext)
                 }
             }
         }

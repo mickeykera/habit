@@ -1,5 +1,13 @@
 package com.habittracker.app.service
 
+import com.habittracker.app.notifications.ReminderScheduler
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
+import java.util.concurrent.ConcurrentHashMap
+import java.io.IOException
+import com.habittracker.app.domain.StreakCalculator
+import com.habittracker.app.domain.HabitDayEvaluator
+import com.habittracker.app.domain.CompletionTally
 import android.content.Context
 import android.content.SharedPreferences
 import com.habittracker.app.config.AppConfig
@@ -140,6 +148,8 @@ class SupabaseSyncService(context: Context) {
         return try {
             val endpoint = "$supabaseUrl/auth/v1/token?grant_type=refresh_token"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "POST"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Content-Type", "application/json")
@@ -181,6 +191,8 @@ class SupabaseSyncService(context: Context) {
             val redirectEncoded = URLEncoder.encode("com.legacy.HabitTracker://callback", "UTF-8")
             val endpoint = "$supabaseUrl/auth/v1/signup?redirect_to=$redirectEncoded"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "POST"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Content-Type", "application/json")
@@ -228,6 +240,8 @@ class SupabaseSyncService(context: Context) {
         try {
             val endpoint = "$supabaseUrl/auth/v1/token?grant_type=password"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "POST"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Content-Type", "application/json")
@@ -299,6 +313,8 @@ class SupabaseSyncService(context: Context) {
 
         try {
             val userConn = (URL("$supabaseUrl/auth/v1/user").openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Authorization", "Bearer $token")
@@ -326,6 +342,8 @@ class SupabaseSyncService(context: Context) {
     }
 
     fun signOut() {
+        // The friend code and unsent changes belong to the account that is leaving
+        prefs.edit().remove("friend_code").remove(KEY_PROFILE_OWNER).remove(KEY_PENDING).remove(KEY_DETAILS_OWNER).apply()
         accessToken = ""
         refreshToken = ""
         tokenExpiresAt = 0L
@@ -355,6 +373,8 @@ class SupabaseSyncService(context: Context) {
         try {
             val endpoint = "$supabaseUrl/rest/v1/profiles?id=eq.$currentUserId"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "PATCH"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Authorization", "Bearer $accessToken")
@@ -389,6 +409,8 @@ class SupabaseSyncService(context: Context) {
         try {
             val endpoint = "$supabaseUrl/rest/v1/profiles?select=is_pro,is_admin,pro_expires_at&id=eq.$currentUserId&limit=1"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Authorization", "Bearer $accessToken")
@@ -414,6 +436,8 @@ class SupabaseSyncService(context: Context) {
                 val encodedEmail = URLEncoder.encode(normalizedEmail, "UTF-8")
                 val grantEndpoint = "$supabaseUrl/rest/v1/pro_grants?select=email,expires_at,grant_admin&email=eq.$encodedEmail&limit=1"
                 val conn = (URL(grantEndpoint).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
                     requestMethod = "GET"
                     setRequestProperty("apikey", supabaseAnonKey)
                     setRequestProperty("Authorization", "Bearer $accessToken")
@@ -448,6 +472,8 @@ class SupabaseSyncService(context: Context) {
         try {
             val endpoint = "$supabaseUrl/rest/v1/pro_grants?select=email,expires_at,grant_admin,note,granted_at&order=granted_at.desc"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Authorization", "Bearer $accessToken")
@@ -490,6 +516,8 @@ class SupabaseSyncService(context: Context) {
         try {
             val endpoint = "$supabaseUrl/rest/v1/pro_grants?on_conflict=email"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "POST"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Authorization", "Bearer $accessToken")
@@ -528,6 +556,8 @@ class SupabaseSyncService(context: Context) {
             val encodedEmail = URLEncoder.encode(normalized, "UTF-8")
             val endpoint = "$supabaseUrl/rest/v1/pro_grants?email=eq.$encodedEmail"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "DELETE"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Authorization", "Bearer $accessToken")
@@ -544,19 +574,113 @@ class SupabaseSyncService(context: Context) {
     }
 
     private fun isExpiredTimestamp(raw: String?): Boolean {
-        if (raw.isNullOrBlank()) return false
-        return try {
-            Instant.parse(raw) <= Instant.now()
-        } catch (_: Exception) {
-            false
+        val expiry = CloudMerge.parseTimestamp(raw) ?: return false
+        return expiry <= Instant.now()
+    }
+
+    // MARK: - Unsent local changes
+    // Changes that have not reached the cloud yet, so the next sync pushes them instead of
+    // overwriting them with older cloud rows.
+
+    private val pendingVersions = ConcurrentHashMap<String, Int>()
+
+    private fun pendingKeys(): Set<String> = prefs.getStringSet(KEY_PENDING, emptySet()).orEmpty().toSet()
+
+    @Synchronized
+    private fun setPending(key: String, isPending: Boolean) {
+        val keys = pendingKeys()
+        prefs.edit().putStringSet(KEY_PENDING, if (isPending) keys + key else keys - key).apply()
+        if (isPending) editedDuringSync.add(key)
+    }
+
+    /** Edits made while a sync is running; the rows it has already downloaded are older. */
+    private val editedDuringSync = ConcurrentHashMap.newKeySet<String>()
+
+    private val syncMutex = Mutex()
+    @Volatile private var lastSyncAttempt = 0L
+
+    /** Call before changing a log locally, so a running sync doesn't put the old value back. */
+    fun markLogEdited(habitId: String, dateString: String) {
+        if (isConfigured && isAuthenticated) setPending("log:$habitId:$dateString", true)
+    }
+
+    /** After an import the backup's habits win over the cloud's, also over earlier deletions. */
+    suspend fun markAllHabitsEdited(habitDao: HabitDao) {
+        if (isConfigured && isAuthenticated) habitDao.getAllHabits().forEach { setPending("habit:${it.id}", true) }
+    }
+
+    /**
+     * Upserts one row. A database that hasn't had the latest schema.sql run yet rejects
+     * [newColumns]; the row is then sent without them, so basic sync keeps working.
+     */
+    private fun upsertRow(table: String, conflict: String, payload: JSONObject, newColumns: List<String>) {
+        fun send(): Pair<Int, String> {
+            val conn = (URL("$supabaseUrl/rest/v1/$table?on_conflict=$conflict").openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                requestMethod = "POST"
+                setRequestProperty("apikey", supabaseAnonKey)
+                setRequestProperty("Authorization", "Bearer $accessToken")
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Prefer", "resolution=merge-duplicates")
+                doOutput = true
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+            val code = conn.responseCode
+            return code to readBody(conn, code)
         }
+        var (code, body) = send()
+        if (code == 400 && UNKNOWN_COLUMN in body) {
+            newColumns.forEach { payload.remove(it) }
+            code = send().first
+        }
+        if (code !in 200..299) throw IOException("Saving to $table failed ($code)")
+    }
+
+    private suspend fun trackPending(key: String, push: suspend () -> Result<Unit>): Result<Unit> {
+        if (!isConfigured || !isAuthenticated) {
+            return Result.failure(Exception("Cloud session unavailable"))
+        }
+        val version = pendingVersions.merge(key, 1, Int::plus)
+        setPending(key, true)
+        val result = push()
+        // A newer edit of the same item may have started meanwhile; leave it to that one
+        if (result.isSuccess && pendingVersions[key] == version) setPending(key, false)
+        return result
+    }
+
+    /**
+     * Uses the friend code already stored for this account, so signing in on a second device
+     * does not replace the code friends already have. Returns false if the cloud can't be reached.
+     */
+    private fun adoptCloudProfile(): Boolean {
+        if (prefs.getString(KEY_PROFILE_OWNER, "") == currentUserId) return true
+        val conn = (URL("$supabaseUrl/rest/v1/profiles?select=display_name,friend_code&id=eq.$currentUserId&limit=1")
+            .openConnection() as HttpURLConnection).apply {
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            requestMethod = "GET"
+            setRequestProperty("apikey", supabaseAnonKey)
+            setRequestProperty("Authorization", "Bearer $accessToken")
+        }
+        val code = conn.responseCode
+        if (code !in 200..299) return false
+        JSONArray(readBody(conn, code)).optJSONObject(0)?.let { row ->
+            row.optString("friend_code", "").takeIf { it.isNotBlank() && it != "null" }?.let { friendCode = it }
+            row.optString("display_name", "").takeIf { it.isNotBlank() && it != "null" }?.let { displayName = it }
+        }
+        prefs.edit().putString(KEY_PROFILE_OWNER, currentUserId).apply()
+        return true
     }
 
     private fun ensureProfile() {
         if (!isConfigured || !hasCloudSession) return
         try {
+            if (!adoptCloudProfile()) return
             val endpoint = "$supabaseUrl/rest/v1/profiles?on_conflict=id"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "POST"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Authorization", "Bearer $accessToken")
@@ -580,18 +704,12 @@ class SupabaseSyncService(context: Context) {
 
     // MARK: - Automatic Cloud Database Sync (Habits, Logs, Moods & Preferences)
 
-    suspend fun syncHabit(habit: Habit): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun syncHabit(habit: Habit): Result<Unit> =
+        trackPending("habit:${habit.id}") { pushSyncHabit(habit) }
+
+    private suspend fun pushSyncHabit(habit: Habit): Result<Unit> = withContext(Dispatchers.IO) {
         if (!ensureSession()) return@withContext Result.failure(Exception("Cloud session unavailable"))
         try {
-            val endpoint = "$supabaseUrl/rest/v1/habits?on_conflict=id"
-            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                setRequestProperty("apikey", supabaseAnonKey)
-                setRequestProperty("Authorization", "Bearer $accessToken")
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Prefer", "resolution=merge-duplicates")
-                doOutput = true
-            }
             val scheduleStr = if (habit.scheduleDays.isBlank()) "0,1,2,3,4,5,6" else habit.scheduleDays
             val slots = habit.getReminderSlots()
             val payload = JSONObject().apply {
@@ -611,24 +729,29 @@ class SupabaseSyncService(context: Context) {
                 }
                 put("sort_order", habit.sortOrder)
                 put("is_archived", habit.isArchived)
+                put("details", CloudMerge.habitDetails(habit))
+                put("created_at", Instant.ofEpochMilli(habit.createdAt).toString())
                 put("updated_at", Instant.now().toString())
             }
-            OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
-            val code = conn.responseCode
-            if (code in 200..299) Result.success(Unit)
-            else Result.failure(Exception("Habit sync failed ($code)"))
+            upsertRow("habits", "id", payload, listOf("details"))
+            Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    suspend fun deleteHabit(habitId: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun deleteHabit(habitId: String): Result<Unit> =
+        trackPending("delete:$habitId") { pushDeleteHabit(habitId) }
+
+    private suspend fun pushDeleteHabit(habitId: String): Result<Unit> = withContext(Dispatchers.IO) {
         if (!ensureSession()) return@withContext Result.failure(Exception("Cloud session unavailable"))
         try {
             val encHabit = URLEncoder.encode(habitId, "UTF-8")
             val encUid = URLEncoder.encode(currentUserId, "UTF-8")
             val endpoint = "$supabaseUrl/rest/v1/habits?id=eq.$encHabit&user_id=eq.$encUid"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "DELETE"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Authorization", "Bearer $accessToken")
@@ -641,18 +764,12 @@ class SupabaseSyncService(context: Context) {
         }
     }
 
-    suspend fun syncHabitLog(log: HabitLog): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun syncHabitLog(log: HabitLog): Result<Unit> =
+        trackPending("log:${log.habitId}:${log.dateString}") { pushSyncHabitLog(log) }
+
+    private suspend fun pushSyncHabitLog(log: HabitLog): Result<Unit> = withContext(Dispatchers.IO) {
         if (!ensureSession()) return@withContext Result.failure(Exception("Cloud session unavailable"))
         try {
-            val endpoint = "$supabaseUrl/rest/v1/habit_logs?on_conflict=habit_id,date"
-            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                setRequestProperty("apikey", supabaseAnonKey)
-                setRequestProperty("Authorization", "Bearer $accessToken")
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Prefer", "resolution=merge-duplicates")
-                doOutput = true
-            }
             val payload = JSONObject().apply {
                 put("id", log.id)
                 put("user_id", currentUserId)
@@ -660,12 +777,13 @@ class SupabaseSyncService(context: Context) {
                 put("date", log.dateString)
                 put("is_completed", log.isCompleted)
                 put("is_slip", log.isSlip)
+                put("is_skipped", log.isSkipped)
+                put("progress_value", log.progressValue)
+                put("memo", log.memo)
                 put("updated_at", Instant.now().toString())
             }
-            OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
-            val code = conn.responseCode
-            if (code in 200..299) Result.success(Unit)
-            else Result.failure(Exception("Log sync failed ($code)"))
+            upsertRow("habit_logs", "habit_id,date", payload, listOf("is_skipped", "progress_value", "memo"))
+            Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -679,6 +797,8 @@ class SupabaseSyncService(context: Context) {
                 val encDate = URLEncoder.encode(dateString, "UTF-8")
                 val endpoint = "$supabaseUrl/rest/v1/daily_moods?user_id=eq.$encUid&date=eq.$encDate"
                 val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
                     requestMethod = "DELETE"
                     setRequestProperty("apikey", supabaseAnonKey)
                     setRequestProperty("Authorization", "Bearer $accessToken")
@@ -688,6 +808,8 @@ class SupabaseSyncService(context: Context) {
             }
             val endpoint = "$supabaseUrl/rest/v1/daily_moods?on_conflict=user_id,date"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "POST"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Authorization", "Bearer $accessToken")
@@ -714,6 +836,8 @@ class SupabaseSyncService(context: Context) {
         try {
             val endpoint = "$supabaseUrl/rest/v1/user_preferences?on_conflict=user_id"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "POST"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Authorization", "Bearer $accessToken")
@@ -742,9 +866,12 @@ class SupabaseSyncService(context: Context) {
     suspend fun resetCloudData(): Result<Unit> = withContext(Dispatchers.IO) {
         if (!ensureSession()) return@withContext Result.failure(Exception("Cloud session unavailable"))
         try {
+            prefs.edit().remove(KEY_PENDING).apply()
             listOf("habit_logs", "habits", "daily_stats", "daily_moods", "user_preferences").forEach { table ->
                 val endpoint = "$supabaseUrl/rest/v1/$table?user_id=eq.$currentUserId"
                 val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
                     requestMethod = "DELETE"
                     setRequestProperty("apikey", supabaseAnonKey)
                     setRequestProperty("Authorization", "Bearer $accessToken")
@@ -757,104 +884,143 @@ class SupabaseSyncService(context: Context) {
         }
     }
 
-    suspend fun syncWithLocalDb(habitDao: HabitDao) = withContext(Dispatchers.IO) {
-        if (!ensureSession()) return@withContext
-        try {
-            val habitsUrl = "$supabaseUrl/rest/v1/habits?select=*&user_id=eq.$currentUserId"
-            val habitsReq = (URL(habitsUrl).openConnection() as HttpURLConnection).apply {
+    /** Reads every row of [table] owned by the user; the API caps each response at 1000 rows. */
+    private fun fetchAllRows(table: String, order: String): List<JSONObject> {
+        val rows = mutableListOf<JSONObject>()
+        while (true) {
+            val endpoint = "$supabaseUrl/rest/v1/$table?select=*&user_id=eq.$currentUserId" +
+                "&order=$order&limit=$PAGE_SIZE&offset=${rows.size}"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Authorization", "Bearer $accessToken")
             }
-            val remoteHabitsArr = if (habitsReq.responseCode in 200..299) {
-                JSONArray(readBody(habitsReq, habitsReq.responseCode))
-            } else {
-                JSONArray()
+            val code = conn.responseCode
+            val body = readBody(conn, code)
+            if (code !in 200..299) throw IOException("Loading $table failed ($code): $body")
+            val page = JSONArray(body)
+            for (i in 0 until page.length()) rows.add(page.getJSONObject(i))
+            if (page.length() < PAGE_SIZE) return rows
+        }
+    }
+
+    /** Ids of habits deleted on any device, or null when the database doesn't track them yet. */
+    private fun fetchDeletedHabitIds(): Set<String>? = try {
+        fetchAllRows("deleted_habits", "habit_id.asc").map { it.optString("habit_id") }.toSet()
+    } catch (e: IOException) {
+        // Any other failure must stop the sync: deleted habits would be uploaded again
+        if (UNKNOWN_TABLE.any { it in e.message.orEmpty() }) null else throw e
+    }
+
+    /** Picks up other devices' changes when the app comes back to the front. */
+    suspend fun syncOnReturn(habitDao: HabitDao) {
+        val last = lastSyncAttempt
+        // 0 = the launch sync hasn't run yet and will do the work
+        if (last == 0L || System.currentTimeMillis() - last < RETURN_SYNC_INTERVAL_MS) return
+        syncWithLocalDb(habitDao)
+    }
+
+    suspend fun syncWithLocalDb(habitDao: HabitDao) = syncMutex.withLock { runSync(habitDao) }
+
+    /**
+     * Two-way sync: cloud rows are merged into the local ones, then everything the cloud is
+     * missing is uploaded. Ringtones stay on the device.
+     */
+    private suspend fun runSync(habitDao: HabitDao) = withContext(Dispatchers.IO) {
+        lastSyncAttempt = System.currentTimeMillis()
+        if (!ensureSession()) return@withContext
+        try {
+            editedDuringSync.clear()
+            // Load everything first: a failed request must not look like an empty cloud
+            val remoteHabits = fetchAllRows("habits", "id.asc")
+            val remoteLogs = fetchAllRows("habit_logs", "id.asc")
+            val deletedIds = fetchDeletedHabitIds()
+            val pending = pendingKeys()
+            fun hasLocalEdit(key: String) = key in pending || key in editedDuringSync
+
+            val storesDetails = deletedIds != null
+            val firstDetailSync = prefs.getString(KEY_DETAILS_OWNER, "") != currentUserId
+            val incompleteInCloud = mutableSetOf<String>()
+
+            for (id in deletedIds.orEmpty()) {
+                if (hasLocalEdit("habit:$id")) continue
+                val habit = habitDao.getHabitById(id) ?: continue
+                ReminderScheduler.cancelHabitReminder(appContext, id)
+                habitDao.deleteHabit(habit)
+                pendingKeys().filter { it.startsWith("log:$id:") }.forEach { setPending(it, false) }
+            }
+
+            for (key in pending.filter { it.startsWith("delete:") }) {
+                deleteHabit(key.removePrefix("delete:"))
             }
 
             val remoteHabitIds = mutableSetOf<String>()
-            for (i in 0 until remoteHabitsArr.length()) {
-                val obj = remoteHabitsArr.getJSONObject(i)
+            for (obj in remoteHabits) {
                 val id = obj.optString("id")
-                if (id.isBlank()) continue
+                if (id.isBlank() || hasLocalEdit("delete:$id")) continue
+                if (id in deletedIds.orEmpty() && !hasLocalEdit("habit:$id")) continue
                 remoteHabitIds.add(id)
-                val schedRaw = obj.optString("schedule_days", "")
-                val parsedDays = schedRaw.split(",").mapNotNull { it.trim().toIntOrNull() }
-                val normalizedSched = if (parsedDays.size == 7) "" else parsedDays.joinToString(",")
-                val existingHabit = habitDao.getHabitById(id)
-                val rHour = if (obj.has("reminder_hour") && !obj.isNull("reminder_hour")) obj.optInt("reminder_hour") else null
-                val rMin = if (obj.has("reminder_minute") && !obj.isNull("reminder_minute")) obj.optInt("reminder_minute") else null
-                val rTimesRaw = obj.optString("reminder_times", "").takeIf { it != "null" && it.isNotBlank() }
-                val parsedSlots = Habit.parseReminderSlots(rTimesRaw, rHour, rMin)
-                val updatedHabit = Habit(
-                    id = id,
-                    title = obj.optString("title", "Habit"),
-                    type = obj.optString("type", "build"),
-                    scheduleDays = normalizedSched,
-                    reminderHour = parsedSlots.firstOrNull()?.hour,
-                    reminderMinute = parsedSlots.firstOrNull()?.minute,
-                    reminderTimes = Habit.serializeReminderSlots(parsedSlots),
-                    isArchived = obj.optBoolean("is_archived", false),
-                    createdAt = existingHabit?.createdAt ?: System.currentTimeMillis(),
-                    sortOrder = obj.optInt("sort_order", 0)
-                )
-                if (existingHabit != null) {
-                    habitDao.updateHabit(updatedHabit)
-                } else {
-                    habitDao.insertHabit(updatedHabit)
-                }
+                val existing = habitDao.getHabitById(id)
+                val merged = CloudMerge.mergeHabit(existing, id, obj, firstDetailSync)
+                if (hasLocalEdit("habit:$id") && existing != null) continue
+                if (existing == null) habitDao.insertHabit(merged.value)
+                else if (merged.value != existing) habitDao.updateHabit(merged.value)
+                if (merged.needsPush) incompleteInCloud.add("habit:$id")
             }
 
-            val logsUrl = "$supabaseUrl/rest/v1/habit_logs?select=*&user_id=eq.$currentUserId"
-            val logsReq = (URL(logsUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("apikey", supabaseAnonKey)
-                setRequestProperty("Authorization", "Bearer $accessToken")
-            }
-            val remoteLogsArr = if (logsReq.responseCode in 200..299) {
-                JSONArray(readBody(logsReq, logsReq.responseCode))
-            } else {
-                JSONArray()
-            }
-
+            val habitsById = habitDao.getAllHabits().associateBy { it.id }
             val remoteLogKeys = mutableSetOf<String>()
-            for (i in 0 until remoteLogsArr.length()) {
-                val obj = remoteLogsArr.getJSONObject(i)
+            for (obj in remoteLogs) {
+                val habit = habitsById[obj.optString("habit_id")] ?: continue
                 val logId = obj.optString("id")
-                val habitId = obj.optString("habit_id")
-                val dateStr = obj.optString("date")
-                if (logId.isBlank() || habitId.isBlank() || dateStr.isBlank()) continue
-                remoteLogKeys.add("${habitId}_$dateStr")
-                val existing = habitDao.getLog(habitId, dateStr)
-                habitDao.insertOrUpdateLog(
-                    HabitLog(
-                        id = existing?.id ?: logId,
-                        habitId = habitId,
-                        dateString = dateStr,
-                        isCompleted = obj.optBoolean("is_completed", false),
-                        isSlip = obj.optBoolean("is_slip", false)
-                    )
-                )
+                val dateStr = obj.optString("date").take(10)
+                if (logId.isBlank() || dateStr.isBlank()) continue
+                val key = "log:${habit.id}:$dateStr"
+                remoteLogKeys.add(key)
+                val existing = habitDao.getLog(habit.id, dateStr)
+                val merged = CloudMerge.mergeLog(existing, habit, logId, dateStr, obj, firstDetailSync)
+                if (hasLocalEdit(key)) continue
+                if (merged.value != existing) habitDao.insertOrUpdateLog(merged.value)
+                if (merged.needsPush) incompleteInCloud.add(key)
             }
 
-            // Push any local-only habits and logs to Supabase
-            val localHabits = habitDao.getAllHabits()
-            for (habit in localHabits) {
-                if (habit.id !in remoteHabitIds) {
+            // Push local-only, unsent and incomplete rows
+            if (!storesDetails) incompleteInCloud.clear()
+            for (habit in habitDao.getAllHabits()) {
+                val habitKey = "habit:${habit.id}"
+                if (habit.id !in remoteHabitIds || habitKey in pending || habitKey in incompleteInCloud) {
                     syncHabit(habit)
                 }
-                val localLogs = habitDao.getLogsForHabit(habit.id)
-                for (log in localLogs) {
-                    if ("${habit.id}_${log.dateString}" !in remoteLogKeys) {
+                for (log in habitDao.getLogsForHabit(habit.id)) {
+                    val key = "log:${habit.id}:${log.dateString}"
+                    if (key !in remoteLogKeys || key in pending || key in incompleteInCloud) {
                         syncHabitLog(log)
                     }
                 }
             }
 
+            // Rows that failed to upload above are pending, so the next sync won't replace them
+            if (storesDetails) prefs.edit().putString(KEY_DETAILS_OWNER, currentUserId).apply()
+
             syncPreferences()
             LocalJsonStore.save(appContext, habitDao)
+            syncTodayStats(habitDao)
         } catch (_: Exception) {
         }
+    }
+
+    /** Publishes today's totals for the friends leaderboard. Never includes habit names. */
+    suspend fun syncTodayStats(habitDao: HabitDao): Result<Unit> {
+        if (!isConfigured || !isAuthenticated) return Result.failure(Exception("Cloud session unavailable"))
+        val today = LocalDate.now()
+        val logsByHabit = habitDao.getAllHabits()
+            .filter { !it.isArchived }
+            .associateWith { habitDao.getLogsForHabit(it.id) }
+        val tally = CompletionTally.of(logsByHabit.map { (habit, logs) -> HabitDayEvaluator(habit, logs) }, listOf(today))
+        val streak = logsByHabit.maxOfOrNull { (habit, logs) -> StreakCalculator.calculateStreak(habit, today, logs) } ?: 0
+        return syncDailyStats(tally.done, tally.scheduled, tally.rate, streak)
     }
 
     suspend fun syncDailyStats(
@@ -871,6 +1037,8 @@ class SupabaseSyncService(context: Context) {
             ensureProfile()
             val endpoint = "$supabaseUrl/rest/v1/daily_stats?on_conflict=user_id,date"
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "POST"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Authorization", "Bearer $accessToken")
@@ -908,6 +1076,8 @@ class SupabaseSyncService(context: Context) {
             ensureProfile()
             val connUrl = "$supabaseUrl/rest/v1/friend_connections?select=user_id_a,user_id_b&or=(user_id_a.eq.$currentUserId,user_id_b.eq.$currentUserId)"
             val connReq = (URL(connUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Authorization", "Bearer $accessToken")
@@ -932,6 +1102,8 @@ class SupabaseSyncService(context: Context) {
             val inFilter = friendIds.joinToString(",")
             val profilesUrl = "$supabaseUrl/rest/v1/profiles?select=id,display_name&id=in.($inFilter)"
             val profilesReq = (URL(profilesUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Authorization", "Bearer $accessToken")
@@ -953,8 +1125,10 @@ class SupabaseSyncService(context: Context) {
                 "This Month" -> today.withDayOfMonth(1)
                 else -> today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
             }
-            val statsUrl = "$supabaseUrl/rest/v1/daily_stats?select=user_id,completed_count,scheduled_count,active_streak&user_id=in.($inFilter)&date=gte.$startDate&date=lte.$today"
+            val statsUrl = "$supabaseUrl/rest/v1/daily_stats?select=user_id,completed_count,scheduled_count,active_streak&user_id=in.($inFilter)&date=gte.$startDate&date=lte.$today&order=date.asc"
             val statsReq = (URL(statsUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Authorization", "Bearer $accessToken")
@@ -973,7 +1147,7 @@ class SupabaseSyncService(context: Context) {
                 totals[uid] = Triple(
                     prev.first + s.optInt("completed_count", 0),
                     prev.second + s.optInt("scheduled_count", 0),
-                    maxOf(prev.third, s.optInt("active_streak", 0))
+                    s.optInt("active_streak", 0) // rows are oldest first, so the latest day wins
                 )
             }
 
@@ -1013,6 +1187,8 @@ class SupabaseSyncService(context: Context) {
             try {
                 val rpcUrl = "$supabaseUrl/rest/v1/rpc/lookup_friend_by_code"
                 val rpcReq = (URL(rpcUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
                     requestMethod = "POST"
                     setRequestProperty("apikey", supabaseAnonKey)
                     setRequestProperty("Authorization", "Bearer $accessToken")
@@ -1035,6 +1211,8 @@ class SupabaseSyncService(context: Context) {
                 val encodedCode = URLEncoder.encode(normalized, "UTF-8")
                 val lookupUrl = "$supabaseUrl/rest/v1/profiles?select=id&friend_code=eq.$encodedCode&limit=1"
                 val lookupReq = (URL(lookupUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
                     requestMethod = "GET"
                     setRequestProperty("apikey", supabaseAnonKey)
                     setRequestProperty("Authorization", "Bearer $accessToken")
@@ -1059,11 +1237,13 @@ class SupabaseSyncService(context: Context) {
             val (a, b) = if (currentUserId < friendId) currentUserId to friendId else friendId to currentUserId
             val insertUrl = "$supabaseUrl/rest/v1/friend_connections?on_conflict=user_id_a,user_id_b"
             val insertReq = (URL(insertUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
                 requestMethod = "POST"
                 setRequestProperty("apikey", supabaseAnonKey)
                 setRequestProperty("Authorization", "Bearer $accessToken")
                 setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Prefer", "resolution=merge-duplicates")
+                setRequestProperty("Prefer", "resolution=ignore-duplicates")
                 doOutput = true
             }
             val payload = JSONObject().apply {
@@ -1094,5 +1274,18 @@ class SupabaseSyncService(context: Context) {
         } else {
             name.take(2).uppercase().ifBlank { "FR" }
         }
+    }
+
+    private companion object {
+        const val CONNECT_TIMEOUT_MS = 15_000
+        const val READ_TIMEOUT_MS = 20_000
+        const val PAGE_SIZE = 1000
+        const val KEY_PENDING = "pending_sync_keys"
+        const val KEY_DETAILS_OWNER = "details_synced_owner_id"
+        const val RETURN_SYNC_INTERVAL_MS = 15_000L
+        const val UNKNOWN_COLUMN = "PGRST204"
+        // The code depends on the PostgREST version
+        val UNKNOWN_TABLE = listOf("PGRST205", "42P01")
+        const val KEY_PROFILE_OWNER = "profile_owner_id"
     }
 }

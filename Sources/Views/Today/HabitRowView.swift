@@ -15,6 +15,7 @@ struct HabitRowView: View {
     var onEdit: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("hapticsEnabled") private var hapticsEnabled: Bool = true
     @State private var dragOffset: CGFloat = 0
     @State private var isHorizontalSwipeLocked: Bool? = nil
     @State private var isPressed: Bool = false
@@ -107,8 +108,8 @@ struct HabitRowView: View {
                 }, perform: {})
                 .simultaneousGesture(horizontalSwipeGesture)
         }
-        .sensoryFeedback(.selection, trigger: crossedSwipeThreshold)
-        .sensoryFeedback(.impact, trigger: isCompleted || isSlip)
+        .sensoryFeedback(trigger: crossedSwipeThreshold) { _, _ in hapticsEnabled ? .selection : nil }
+        .sensoryFeedback(trigger: isCompleted || isSlip) { _, _ in hapticsEnabled ? .impact : nil }
         .contextMenu { habitContextMenu }
         .animation(reduceMotion ? .none : .snappySpring, value: isCompleted || isSlip)
     }
@@ -147,6 +148,7 @@ struct HabitRowView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .background(rowBackgroundColor)
+        .background(Color.pageGround) // opaque base, so the swipe backdrop never shows through
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
@@ -286,7 +288,7 @@ struct HabitRowView: View {
                 .clipShape(Capsule())
         } else {
             let target = max(1, habit.targetValue)
-            let current = log?.progressValue ?? (isCompleted ? target : 0)
+            let current = isCompleted ? target : (log?.progressValue ?? 0)
             let label = target > 1 ? "\(current)/\(target) \(habit.unit)" : (isCompleted ? "1/1" : "0/1")
             Text(label)
                 .font(.hostGrotesk(.medium, size: 11))
@@ -341,7 +343,7 @@ struct HabitRowView: View {
 
     private var progressBarStrip: some View {
         let target = max(1, habit.targetValue)
-        let current = log?.progressValue ?? (isCompleted ? target : 0)
+        let current = isCompleted ? target : (log?.progressValue ?? 0)
         let ratio = min(1.0, Double(current) / Double(target))
 
         return GeometryReader { geo in

@@ -12,6 +12,8 @@ struct FocusTimerSheet: View {
     @State private var selectedMinutes: Int = 15
     @State private var remainingSeconds: Int = 15 * 60
     @State private var isRunning: Bool = false
+    /// The timer counts down to this moment, so it stays right while the app is in the background.
+    @State private var endsAt: Date = .now
 
     private let presets = [5, 10, 15, 25, 45]
 
@@ -132,6 +134,7 @@ struct FocusTimerSheet: View {
                         if remainingSeconds == 0 {
                             remainingSeconds = selectedMinutes * 60
                         }
+                        endsAt = Date.now.addingTimeInterval(Double(remainingSeconds))
                         isRunning.toggle()
                     } label: {
                         Label(isRunning ? "Pause" : "Start", systemImage: isRunning ? "pause.fill" : "play.fill")
@@ -147,6 +150,7 @@ struct FocusTimerSheet: View {
                     Button {
                         selectedMinutes += 5
                         remainingSeconds += 5 * 60
+                        endsAt = endsAt.addingTimeInterval(5 * 60)
                     } label: {
                         Text("+5m")
                             .font(.hostGrotesk(.semibold, size: 12))
@@ -196,14 +200,12 @@ struct FocusTimerSheet: View {
                 }
             }
             .task(id: isRunning) {
-                while isRunning && remainingSeconds > 0 {
-                    try? await Task.sleep(for: .seconds(1))
-                    if Task.isCancelled || !isRunning { break }
-                    if remainingSeconds > 0 {
-                        remainingSeconds -= 1
-                    }
+                while isRunning && !Task.isCancelled {
+                    remainingSeconds = max(0, Int(endsAt.timeIntervalSinceNow.rounded(.up)))
                     if remainingSeconds == 0 {
                         isRunning = false
+                    } else {
+                        try? await Task.sleep(for: .milliseconds(200))
                     }
                 }
             }

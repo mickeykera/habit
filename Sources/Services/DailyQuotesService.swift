@@ -27,9 +27,7 @@ enum DailyQuotesService {
 
     static func fetchDailyQuote(forceRefresh: Bool = false) async -> DailyQuote {
         let defaults = UserDefaults.standard
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-        let todayKey = df.string(from: .now)
+        let todayKey = DayKey.string(from: .now)
 
         if !forceRefresh,
            defaults.string(forKey: "dailyQuoteDate") == todayKey,

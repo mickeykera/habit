@@ -79,9 +79,10 @@ struct HabitDetailSheet: View {
                             calendar.date(byAdding: .day, value: -offset, to: today)
                         }
                         let cols = Array(repeating: GridItem(.flexible(), spacing: 4), count: 10)
+                        let evaluator = HabitDayEvaluator(habit: habit, logs: habit.logs)
                         LazyVGrid(columns: cols, spacing: 4) {
                             ForEach(days, id: \.self) { day in
-                                let bg = cellColor(for: day)
+                                let bg = cellColor(for: evaluator.status(on: day))
                                 RoundedRectangle(cornerRadius: 4)
                                     .fill(bg)
                                     .frame(height: 20)
@@ -102,7 +103,7 @@ struct HabitDetailSheet: View {
                             .font(.hostGrotesk(.semibold, size: 13))
                             .foregroundStyle(Color.primaryText)
 
-                        TextField("Add a note for today...", text: $noteDraft, axis: .vertical)
+                        TextField("Add a note for \(calendar.isDateInToday(selectedDate) ? "today" : "this day")...", text: $noteDraft, axis: .vertical)
                             .lineLimit(2...3)
                             .padding(10)
                             .background(Color.cardSurface)
@@ -186,19 +187,14 @@ struct HabitDetailSheet: View {
         }
     }
 
-    private func cellColor(for date: Date) -> Color {
-        guard habit.isScheduled(on: date) else { return Color.pageGround }
-        let start = calendar.startOfDay(for: date)
-        let log = habit.logs.first { calendar.isDate($0.date, inSameDayAs: start) }
-        if habit.type == .quit {
-            if log?.isSlip == true { return Color.negativeRed }
-            let created = calendar.startOfDay(for: habit.createdAt)
-            if start < created && log == nil { return Color.pageGround }
-            return Color.cobaltBlue
+    private func cellColor(for status: DayStatus) -> Color {
+        switch status {
+        case .completed: Color.cobaltBlue
+        case .slipped: Color.negativeRed
+        case .skipped: Color.orange
+        case .missed: Color.hairline.opacity(0.75)
+        case .notScheduled: Color.pageGround
         }
-        if log?.isCompleted == true { return Color.cobaltBlue }
-        if log?.isSkipped == true { return Color.orange }
-        return Color.hairline.opacity(0.75)
     }
 
     private func detailMetricCell(label: String, value: String) -> some View {

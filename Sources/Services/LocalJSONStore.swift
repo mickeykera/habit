@@ -50,7 +50,7 @@ enum LocalJSONStore {
         let description: String?
         let customIcon: String?
         let groupName: String?
-        let tags: [String]?
+        let tags: TagList?
         let type: String
         let goalPeriodType: String?
         let goalPeriodDays: Int?
@@ -76,6 +76,31 @@ enum LocalJSONStore {
         let logs: [HabitLogPayload]
     }
 
+    /// Tags are a list in current backups and a comma-separated string in older Android ones.
+    struct TagList: Codable, Sendable {
+        let values: [String]
+
+        init(_ values: [String]) {
+            self.values = values
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let list = try? container.decode([String].self) {
+                values = list
+            } else {
+                values = try container.decode(String.self)
+                    .split(separator: ",")
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+            }
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            try container.encode(values)
+        }
+    }
+
     struct HabitLogPayload: Codable, Sendable {
         let id: String?
         let date: String
@@ -93,10 +118,6 @@ enum LocalJSONStore {
         let habits = (try? modelContext.fetch(descriptor)) ?? []
 
         let defaults = UserDefaults.standard
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateFormat = "yyyy-MM-dd"
-        dateFormatter.timeZone = .current
-
         let isoFormatter = ISO8601DateFormatter()
         isoFormatter.formatOptions = [.withInternetDateTime]
 
@@ -118,7 +139,7 @@ enum LocalJSONStore {
                 .map { log in
                     HabitLogPayload(
                         id: log.id.uuidString,
-                        date: dateFormatter.string(from: log.date),
+                        date: DayKey.string(from: log.date),
                         isCompleted: log.isCompleted,
                         isSlip: log.isSlip,
                         isSkipped: log.isSkipped,
@@ -133,7 +154,7 @@ enum LocalJSONStore {
                 description: habit.habitDescription,
                 customIcon: habit.customIcon,
                 groupName: habit.groupName,
-                tags: habit.tags.isEmpty ? nil : habit.tags,
+                tags: habit.tags.isEmpty ? nil : TagList(habit.tags),
                 type: habit.typeRawValue,
                 goalPeriodType: habit.goalPeriodType,
                 goalPeriodDays: habit.goalPeriodDays,
@@ -151,8 +172,8 @@ enum LocalJSONStore {
                 memoAfterCompletion: habit.memoAfterCompletion,
                 chartType: habit.chartType,
                 termDays: habit.termDays,
-                startDateString: habit.startDate.map { dateFormatter.string(from: $0) } ?? "",
-                endDateString: habit.endDate.map { dateFormatter.string(from: $0) } ?? "",
+                startDateString: habit.startDate.map { DayKey.string(from: $0) } ?? "",
+                endDateString: habit.endDate.map { DayKey.string(from: $0) } ?? "",
                 isArchived: habit.isArchived,
                 createdAt: isoFormatter.string(from: habit.createdAt),
                 sortOrder: habit.sortOrder,
@@ -195,48 +216,60 @@ enum LocalJSONStore {
         let lines: [String]
     }
 
+    /// Stores one snapshot per day for the coming week, so the widget rolls over at midnight
+    /// even if the app isn't opened.
     private static func syncWidgetSnapshot(habits: [Habit]) {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: .now)
-        let active = habits.filter { !$0.isArchived && $0.isScheduled(on: today) }
-        var completedCount = 0
-        var lines: [String] = []
-
-        for habit in active {
-            let log = habit.logs.first { cal.isDate($0.date, inSameDayAs: today) }
-            let createdDay = cal.startOfDay(for: habit.createdAt)
-            let isDone: Bool
-            if habit.type == .quit {
-                isDone = log?.isSlip != true && today >= createdDay
-            } else {
-                isDone = log?.isCompleted == true
-            }
-            if isDone { completedCount += 1 }
-            if lines.count < 4 {
-                let mark = (habit.type == .quit && log?.isSlip == true) ? "✕" : (isDone ? "✓" : "○")
-                lines.append("\(mark) \(habit.title)")
-            }
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let active = habits.filter { !$0.isArchived }
+        var snapshots: [String: WidgetSnapshotPayload] = [:]
+        for offset in 0..<7 {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
+            snapshots[DayKey.string(from: day)] = widgetSnapshot(for: day, habits: active)
         }
 
-        if lines.isEmpty {
-            lines = ["Tap to add your first habit"]
-        }
-        let df = DateFormatter()
-        df.dateFormat = "EEE, MMM dd"
-        let snapshot = WidgetSnapshotPayload(
-            dateLabel: df.string(from: today),
-            completed: completedCount,
-            total: active.count,
-            lines: lines
-        )
-        if let encoded = try? JSONEncoder().encode(snapshot) {
+        if let encoded = try? JSONEncoder().encode(snapshots) {
             let shared = UserDefaults(suiteName: "group.com.legacy.HabitTracker")
-            shared?.set(encoded, forKey: "habit_widget_snapshot_json")
-            UserDefaults.standard.set(encoded, forKey: "habit_widget_snapshot_json")
+            shared?.set(encoded, forKey: "habit_widget_days_json")
         }
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadAllTimelines()
         #endif
+    }
+
+    private static func widgetSnapshot(for day: Date, habits: [Habit]) -> WidgetSnapshotPayload {
+        var completed = 0
+        var total = 0
+        var lines: [String] = []
+
+        for habit in habits where habit.isScheduled(on: day) {
+            let log = habit.logs.first { Calendar.current.isDate($0.date, inSameDayAs: day) }
+            let mark: String
+            if habit.type == .quit && log?.isSlip == true {
+                mark = "✕"
+                total += 1
+            } else if log?.isSkipped == true {
+                mark = "»" // skipped habits don't count for or against the day
+            } else {
+                let isDone = habit.type == .quit || log?.isCompleted == true
+                mark = isDone ? "✓" : "○"
+                total += 1
+                if isDone { completed += 1 }
+            }
+            if lines.count < 4 { lines.append("\(mark) \(habit.title)") }
+        }
+
+        if lines.isEmpty {
+            lines = [habits.isEmpty ? "Tap to add your first habit" : "Nothing scheduled today"]
+        }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEE, MMM dd"
+        return WidgetSnapshotPayload(
+            dateLabel: formatter.string(from: day),
+            completed: completed,
+            total: total,
+            lines: lines
+        )
     }
 
     static func exportJSONString(modelContext: ModelContext) -> String? {
@@ -376,11 +409,6 @@ enum LocalJSONStore {
         let existingHabits = (try? modelContext.fetch(FetchDescriptor<Habit>())) ?? []
         var existingById = Dictionary(uniqueKeysWithValues: existingHabits.map { ($0.id, $0) })
 
-        let shortFormatter = DateFormatter()
-        shortFormatter.dateFormat = "yyyy-MM-dd"
-        shortFormatter.timeZone = .current
-        let isoFormatter = ISO8601DateFormatter()
-
         var importedCount = 0
 
         for item in payloads {
@@ -392,9 +420,9 @@ enum LocalJSONStore {
                 fallbackHour: item.reminderHour,
                 fallbackMinute: item.reminderMinute
             )
-            let createdDate = isoFormatter.date(from: item.createdAt) ?? .now
-            let parsedStart = item.startDateString.flatMap { $0.isEmpty ? nil : shortFormatter.date(from: $0) }
-            let parsedEnd = item.endDateString.flatMap { $0.isEmpty ? nil : shortFormatter.date(from: $0) }
+            let createdDate = DayKey.timestamp(from: item.createdAt) ?? .now
+            let parsedStart = item.startDateString.flatMap { DayKey.date(from: $0) }
+            let parsedEnd = item.endDateString.flatMap { DayKey.date(from: $0) }
             let resolvedMode = item.taskDaysMode ?? (item.scheduleDays.isEmpty ? "everyday" : "weekdays")
 
             let targetHabit: Habit
@@ -403,7 +431,7 @@ enum LocalJSONStore {
                 existing.habitDescription = item.description ?? ""
                 existing.customIcon = item.customIcon ?? ""
                 existing.groupName = item.groupName ?? "General"
-                existing.tags = item.tags ?? []
+                existing.tags = item.tags?.values ?? []
                 existing.type = type
                 existing.goalPeriodType = item.goalPeriodType ?? "day"
                 existing.goalPeriodDays = max(1, item.goalPeriodDays ?? 1)
@@ -431,7 +459,7 @@ enum LocalJSONStore {
                     habitDescription: item.description ?? "",
                     customIcon: item.customIcon ?? "",
                     groupName: item.groupName ?? "General",
-                    tags: item.tags ?? [],
+                    tags: item.tags?.values ?? [],
                     type: type,
                     goalPeriodType: item.goalPeriodType ?? "day",
                     goalPeriodDays: item.goalPeriodDays ?? 1,
@@ -461,8 +489,8 @@ enum LocalJSONStore {
             importedCount += 1
 
             for logItem in item.logs {
-                let parsedDate: Date? = shortFormatter.date(from: logItem.date)
-                    ?? isoFormatter.date(from: logItem.date)
+                let parsedDate: Date? = DayKey.date(from: logItem.date)
+                    ?? DayKey.timestamp(from: logItem.date)
                 guard let date = parsedDate else { continue }
                 let day = Calendar.current.startOfDay(for: date)
                 if let existingLog = targetHabit.logs.first(where: { Calendar.current.isDate($0.date, inSameDayAs: day) }) {

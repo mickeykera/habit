@@ -9,7 +9,6 @@ struct SettingsView: View {
     @Environment(HealthDataManager.self) private var healthDataManager
     @Environment(\.modelContext) private var modelContext
 
-    @AppStorage("weekStartDay") private var weekStartDay: String = "Monday"
     @AppStorage("defaultHabitType") private var defaultHabitType: String = "build"
     @AppStorage("hapticsEnabled") private var hapticsEnabled: Bool = true
     @AppStorage("checkInMethod") private var checkInMethod: String = "tap"
@@ -154,7 +153,9 @@ struct SettingsView: View {
                 resetAllData()
             }
         } message: {
-            Text("This will permanently delete all habits and logs. This action cannot be undone.")
+            Text(syncService.isAuthenticated
+                ? "This will permanently delete all habits and logs from this device, your cloud account and your other signed-in devices. This action cannot be undone."
+                : "This will permanently delete all habits and logs. This action cannot be undone.")
         }
         .fileImporter(
             isPresented: $showImporter,
@@ -657,17 +658,10 @@ struct SettingsView: View {
     }
 
     // MARK: - Moods Persistence & Health Merge
-    private var currentWeekStartDate: Date {
-        var cal = Calendar(identifier: .iso8601)
-        cal.firstWeekday = 2
-        let comps = cal.dateComponents([.yearForWeekOfYear, .weekOfYear], from: .now)
-        return cal.date(from: comps) ?? cal.startOfDay(for: .now)
-    }
+    private var currentWeekStartDate: Date { DayKey.weekStart(for: .now) }
 
     private var currentWeekStartKey: String {
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-        return df.string(from: currentWeekStartDate)
+        DayKey.string(from: currentWeekStartDate)
     }
 
     private func loadWeeklyMoods() {
@@ -699,8 +693,6 @@ struct SettingsView: View {
 
     private func cycleMood(at index: Int) {
         let key = currentWeekStartKey
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
         let currentMood = weeklyMoods[index]
         let nextMood: String?
         if let currentMood, let idx = moodList.firstIndex(of: currentMood) {
@@ -717,7 +709,7 @@ struct SettingsView: View {
         }
         LocalJSONStore.save(modelContext: modelContext)
         if let moodDate = Calendar.current.date(byAdding: .day, value: index, to: currentWeekStartDate) {
-            let dateStr = df.string(from: moodDate)
+            let dateStr = DayKey.string(from: moodDate)
             if syncService.isConfigured {
                 Task { await syncService.syncMood(dateString: dateStr, emoji: nextMood) }
             }
@@ -883,7 +875,8 @@ struct SettingsView: View {
                 subtitle: safeLockEnabled ? "PIN Protected" : (subscriptionManager.isSubscribed ? "Off" : "Pro"),
                 icon: "lock.shield"
             ) {
-                if subscriptionManager.isSubscribed {
+                // An existing lock stays reachable after Pro ends, so it can be turned off
+                if subscriptionManager.isSubscribed || safeLockEnabled {
                     pinDraft = ""
                     showSafeLockSheet = true
                 } else {
@@ -895,7 +888,7 @@ struct SettingsView: View {
                 showHabitManager = true
             }
 
-            settingRow(title: "Preferences", subtitle: "\(weekStartDay) start", icon: "gearshape") {
+            settingRow(title: "Preferences", subtitle: "Monday start", icon: "gearshape") {
                 showPreferencesSheet = true
             }
 
@@ -935,6 +928,8 @@ struct SettingsView: View {
                 Text(title)
                     .font(.hostGrotesk(.medium, size: 15))
                     .foregroundStyle(Color.primaryText)
+                    .lineLimit(1)
+                    .layoutPriority(1)
 
                 Spacer()
 
@@ -942,6 +937,8 @@ struct SettingsView: View {
                     Text(subtitle)
                         .font(.hostGrotesk(.regular, size: 13))
                         .foregroundStyle(Color.mutedText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
 
                 Image(systemName: "chevron.right")
@@ -1096,10 +1093,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("Calendar") {
-                    Picker("Week starts on", selection: $weekStartDay) {
-                        Text("Monday").tag("Monday")
-                        Text("Sunday").tag("Sunday")
-                    }
+                    LabeledContent("Week starts on", value: "Monday")
                 }
 
                 Section("Habit Defaults") {
@@ -1260,18 +1254,7 @@ struct SettingsView: View {
 
     private func syncHabitToCloud(_ habit: Habit) {
         guard syncService.isConfigured else { return }
-        let slots = habit.reminderTimes
-        let dto = CloudHabitDTO(
-            id: habit.id,
-            title: habit.title,
-            typeRaw: habit.typeRawValue,
-            scheduleDays: habit.scheduleDays,
-            reminderHour: slots.first?.hour,
-            reminderMinute: slots.first?.minute,
-            reminderTimes: slots.map(\.storageKey),
-            sortOrder: habit.sortOrder,
-            isArchived: habit.isArchived
-        )
+        let dto = CloudHabitDTO(habit)
         Task { await syncService.syncHabit(dto) }
     }
 
@@ -1282,11 +1265,10 @@ struct SettingsView: View {
 
     private func exportCSV() {
         var csv = "Habit,Date,Completed,Slip\n"
-        let formatter = ISO8601DateFormatter()
         for habit in habits {
             let escapedTitle = habit.title.replacingOccurrences(of: "\"", with: "\"\"")
-            for log in habit.logs {
-                let dateStr = formatter.string(from: log.date)
+            for log in habit.logs.sorted(by: { $0.date < $1.date }) {
+                let dateStr = DayKey.string(from: log.date)
                 csv += "\"\(escapedTitle)\",\(dateStr),\(log.isCompleted),\(log.isSlip)\n"
             }
         }
@@ -1298,10 +1280,14 @@ struct SettingsView: View {
         try? text.write(to: tempURL, atomically: true, encoding: .utf8)
 
         let av = UIActivityViewController(activityItems: [tempURL], applicationActivities: nil)
-        if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-           let rootVC = windowScene.windows.first?.rootViewController {
-            rootVC.present(av, animated: true)
+        // Present from the open Data & Backup sheet, not from the view behind it
+        guard let presenter = AdManager.topViewController() else { return }
+        if let popover = av.popoverPresentationController { // required on iPad
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
+            popover.permittedArrowDirections = []
         }
+        presenter.present(av, animated: true)
     }
 
     private func handleImport(_ result: Result<[URL], Error>) {
@@ -1310,9 +1296,10 @@ struct SettingsView: View {
         defer { url.stopAccessingSecurityScopedResource() }
 
         guard let data = try? Data(contentsOf: url) else { return }
-        LocalJSONStore.importBackup(from: data, modelContext: modelContext)
+        let imported = LocalJSONStore.importBackup(from: data, modelContext: modelContext)
         ReminderManager.rescheduleAll(modelContext: modelContext)
         if syncService.isConfigured {
+            if imported > 0 { syncService.markAllHabitsEdited(modelContext: modelContext) }
             Task { await syncService.syncWithLocalStore(modelContext: modelContext) }
         }
     }

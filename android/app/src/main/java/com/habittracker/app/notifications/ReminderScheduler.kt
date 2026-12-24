@@ -1,5 +1,6 @@
 package com.habittracker.app.notifications
 
+import android.media.RingtoneManager
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -66,7 +67,11 @@ object ReminderScheduler {
             val channelId = "habit_reminders_sound_${ringtoneUri.hashCode().absoluteValue}"
             val manager = context.getSystemService(NotificationManager::class.java)
             if (manager != null && manager.getNotificationChannel(channelId) == null) {
-                val uri = runCatching { Uri.parse(ringtoneUri) }.getOrNull()
+                val uri = if (ringtoneUri == "alarm") {
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                } else {
+                    runCatching { Uri.parse(ringtoneUri) }.getOrNull()
+                }
                 if (uri != null) {
                     val attrs = AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_NOTIFICATION)

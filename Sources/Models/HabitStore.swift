@@ -45,13 +45,13 @@ final class HabitStore {
 
     /// Toggle a habit's completion for a given date.
     func toggleCompletion(habit: Habit, date: Date) {
-        HabitLog.toggleLog(for: habit, on: date, context: modelContext)
+        HabitLog.findOrCreateLog(for: habit, on: date, context: modelContext).toggle(for: habit)
     }
 
     /// Mark a slip for a quit habit.
     func markSlip(habit: Habit, date: Date) {
         guard habit.type == .quit else { return }
-        HabitLog.toggleLog(for: habit, on: date, asSlip: true, context: modelContext)
+        HabitLog.findOrCreateLog(for: habit, on: date, context: modelContext).toggle(for: habit, asSlip: true)
     }
 
     // MARK: - Aggregate Queries

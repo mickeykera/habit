@@ -20,6 +20,12 @@ enum TodayTimeFilter: String, CaseIterable, Identifiable {
     var key: String { rawValue.lowercased() }
 }
 
+/// Which habit the focus timer opens with (nil lets the user pick one).
+private struct FocusTimerRequest: Identifiable {
+    let id = UUID()
+    let habit: Habit?
+}
+
 struct TodayView: View {
     var onOpenSettings: (() -> Void)? = nil
     @Environment(\.modelContext) private var modelContext
@@ -37,9 +43,10 @@ struct TodayView: View {
     @State private var showFilterPopover = false
     @State private var showSearchBar = false
     @State private var searchQuery = ""
-    @State private var showFocusTimer = false
-    @State private var focusTimerHabit: Habit?
+    @State private var focusTimerRequest: FocusTimerRequest?
     @State private var inspectingHabit: Habit?
+    /// Runs once the insights sheet is gone; two sheets can't be swapped in a single step.
+    @State private var afterInspecting: (() -> Void)?
     @State private var showAddSheet = false
     @State private var showPaywallSheet = false
     @State private var editingHabit: Habit?
@@ -93,10 +100,25 @@ struct TodayView: View {
         }
     }
 
+    /// Skipped habits are neutral: they count neither as done nor as remaining.
+    private var countedHabits: [Habit] {
+        dateScheduledHabits.filter { logFor(habit: $0)?.isSkipped != true }
+    }
+
     private var completedCount: Int {
-        dateScheduledHabits.filter { habit in
+        countedHabits.filter { habit in
             isHabitMet(habit, log: logFor(habit: habit))
         }.count
+    }
+
+    private var isAllClear: Bool {
+        !countedHabits.isEmpty && completedCount == countedHabits.count && selectedDate <= .now
+    }
+
+    private var emptyStateText: (title: String, hint: String) {
+        if habits.isEmpty { return ("No habits yet", "Tap + to add your first habit") }
+        if dateScheduledHabits.isEmpty { return ("Nothing scheduled", "No habits are due on this day") }
+        return ("No habits match", "Adjust your search or filters")
     }
 
     private var selectedDateLabel: String {
@@ -122,7 +144,7 @@ struct TodayView: View {
                             .foregroundStyle(Color.primaryText)
                             .lineLimit(1)
 
-                        Text(isTodaySelected ? "\(selectedDateLabel) · \(completedCount) / \(dateScheduledHabits.count)" : "\(completedCount) / \(dateScheduledHabits.count) met")
+                        Text(isTodaySelected ? "\(selectedDateLabel) · \(completedCount) / \(countedHabits.count)" : "\(completedCount) / \(countedHabits.count) met")
                             .font(.hostGrotesk(.medium, size: 12))
                             .monospacedDigit()
                             .contentTransition(.numericText())
@@ -175,8 +197,7 @@ struct TodayView: View {
                         .buttonStyle(AppPillButtonStyle())
 
                         Button {
-                            focusTimerHabit = nil
-                            showFocusTimer = true
+                            focusTimerRequest = FocusTimerRequest(habit: nil)
                         } label: {
                             Image(systemName: "timer")
                                 .font(.system(size: 13, weight: .semibold))
@@ -354,16 +375,16 @@ struct TodayView: View {
             }
 
             // All-Done Celebration Banner
-            if !dateScheduledHabits.isEmpty && completedCount == dateScheduledHabits.count && !scheduledHabits.isEmpty {
+            if isAllClear && !scheduledHabits.isEmpty {
                 HStack(spacing: 12) {
                     AllDoneCelebrationIllustration(size: 44)
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("All clear for today!")
+                        Text(isTodaySelected ? "All clear for today!" : "All clear for this day!")
                             .font(.hostGrotesk(.semibold, size: 14))
                             .foregroundStyle(Color.inverseText)
 
-                        Text("\(completedCount) of \(dateScheduledHabits.count) habits completed cleanly.")
+                        Text("\(completedCount) of \(countedHabits.count) habits completed cleanly.")
                             .font(.hostGrotesk(.regular, size: 12))
                             .foregroundStyle(Color.inverseText.opacity(0.8))
                     }
@@ -385,11 +406,11 @@ struct TodayView: View {
                 VStack(spacing: 12) {
                     EmptyHabitsIllustration(size: 116)
 
-                    Text("No habits scheduled")
+                    Text(emptyStateText.title)
                         .font(.hostGrotesk(.medium, size: 18))
                         .foregroundStyle(Color.secondaryText)
 
-                    Text("Tap + to add or unfilter your habits")
+                    Text(emptyStateText.hint)
                         .font(.hostGrotesk(.regular, size: 14))
                         .foregroundStyle(Color.mutedText)
                 }
@@ -421,8 +442,7 @@ struct TodayView: View {
                                     inspectingHabit = habit
                                 },
                                 onStartTimer: habit.type == .build ? {
-                                    focusTimerHabit = habit
-                                    showFocusTimer = true
+                                    focusTimerRequest = FocusTimerRequest(habit: habit)
                                 } : nil,
                                 onEdit: {
                                     editingHabit = habit
@@ -440,7 +460,7 @@ struct TodayView: View {
         }
         .background(Color.pageGround.ignoresSafeArea())
         .task {
-            autoSyncDailyStats()
+            await syncService.syncTodayStats(habits: habits)
         }
         .sheet(isPresented: $showAddSheet) {
             AddHabitSheet()
@@ -451,15 +471,18 @@ struct TodayView: View {
         .sheet(isPresented: $showPaywallSheet) {
             SubscriptionPaywallSheet()
         }
-        .sheet(isPresented: $showFocusTimer) {
+        .sheet(item: $focusTimerRequest) { request in
             FocusTimerSheet(
                 habits: habits,
-                initialHabit: focusTimerHabit
+                initialHabit: request.habit
             ) { targetHabit, focusMinutes in
                 completeFocusSession(for: targetHabit, minutes: focusMinutes)
             }
         }
-        .sheet(item: $inspectingHabit) { detailHabit in
+        .sheet(item: $inspectingHabit, onDismiss: {
+            afterInspecting?()
+            afterInspecting = nil
+        }) { detailHabit in
             HabitDetailSheet(
                 habit: detailHabit,
                 selectedDate: selectedDate,
@@ -467,11 +490,10 @@ struct TodayView: View {
                     saveNote(for: detailHabit, memo: noteText)
                 },
                 onStartTimer: {
-                    focusTimerHabit = detailHabit
-                    showFocusTimer = true
+                    afterInspecting = { focusTimerRequest = FocusTimerRequest(habit: detailHabit) }
                 },
                 onEditHabit: {
-                    editingHabit = detailHabit
+                    afterInspecting = { editingHabit = detailHabit }
                 }
             )
         }
@@ -480,8 +502,7 @@ struct TodayView: View {
             Button("Save Note") {
                 if let log = memoPromptLog {
                     log.memo = memoDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    try? modelContext.save()
-                    LocalJSONStore.save(modelContext: modelContext)
+                    persist(log)
                 }
             }
             Button("Skip", role: .cancel) {}
@@ -498,110 +519,45 @@ struct TodayView: View {
     }
 
     private func completeFocusSession(for habit: Habit, minutes: Int) {
-        let existing = logFor(habit: habit)
-        let target = max(1, habit.targetValue)
-        if let existing {
-            existing.isCompleted = true
-            existing.isSlip = false
-            existing.isSkipped = false
-            existing.progressValue = target
-            if existing.memo.isEmpty {
-                existing.memo = "Focused \(minutes)m session"
-            }
-        } else {
-            let newLog = HabitLog(
-                date: selectedDate,
-                isCompleted: true,
-                isSlip: false,
-                isSkipped: false,
-                progressValue: target,
-                memo: "Focused \(minutes)m session",
-                habit: habit
-            )
-            modelContext.insert(newLog)
+        let log = HabitLog.findOrCreateLog(for: habit, on: selectedDate, context: modelContext)
+        log.isCompleted = true
+        log.isSlip = false
+        log.isSkipped = false
+        log.progressValue = max(1, habit.targetValue)
+        if log.memo.isEmpty {
+            log.memo = "Focused \(minutes)m session"
         }
-        try? modelContext.save()
-        LocalJSONStore.save(modelContext: modelContext)
-        autoSyncDailyStats()
-        if let updated = logFor(habit: habit), syncService.isConfigured {
-            syncLogToCloud(updated, habitId: habit.id)
-        }
+        persist(log)
     }
 
     private func saveNote(for habit: Habit, memo: String) {
-        if let existing = logFor(habit: habit) {
-            existing.memo = memo
-        } else {
-            let newLog = HabitLog(
-                date: selectedDate,
-                isCompleted: false,
-                isSlip: false,
-                isSkipped: false,
-                progressValue: 0,
-                memo: memo,
-                habit: habit
-            )
-            modelContext.insert(newLog)
-        }
-        try? modelContext.save()
-        LocalJSONStore.save(modelContext: modelContext)
-        if let updated = logFor(habit: habit), syncService.isConfigured {
-            syncLogToCloud(updated, habitId: habit.id)
-        }
+        // Nothing to store: don't leave an empty log behind
+        if memo.isEmpty && logFor(habit: habit) == nil { return }
+        let log = HabitLog.findOrCreateLog(for: habit, on: selectedDate, context: modelContext)
+        log.memo = memo
+        persist(log)
     }
 
     private func toggleCompletion(for habit: Habit, completeWhole: Bool = false) {
-        let existing = logFor(habit: habit)
-        let isCurrentlyDone = existing?.isCompleted ?? false
+        let log = HabitLog.findOrCreateLog(for: habit, on: selectedDate, context: modelContext)
+        let wasCompleted = log.isCompleted
         let target = max(1, habit.targetValue)
         withAnimation(.snappySpring) {
             if target > 1, habit.type == .build {
-                if let existing {
-                    if existing.isCompleted {
-                        existing.progressValue = 0
-                        existing.isCompleted = false
-                        existing.isSkipped = false
-                    } else {
-                        existing.progressValue = completeWhole ? target : min(target, existing.progressValue + 1)
-                        existing.isCompleted = existing.progressValue >= target
-                        existing.isSkipped = false
-                    }
-                } else {
-                    let initialProgress = completeWhole ? target : 1
-                    let newLog = HabitLog(
-                        date: selectedDate,
-                        isCompleted: initialProgress >= target,
-                        isSlip: false,
-                        isSkipped: false,
-                        progressValue: initialProgress,
-                        habit: habit
-                    )
-                    modelContext.insert(newLog)
-                }
+                log.progressValue = wasCompleted ? 0 : (completeWhole ? target : min(target, log.progressValue + 1))
+                log.isCompleted = log.progressValue >= target
+                log.isSlip = false
+                log.isSkipped = false
             } else {
-                HabitLog.toggleLog(
-                    for: habit,
-                    on: selectedDate,
-                    context: modelContext
-                )
+                log.toggle(for: habit)
             }
         }
-        try? modelContext.save()
-        LocalJSONStore.save(modelContext: modelContext)
-        let updatedLog = logFor(habit: habit)
-        if !isCurrentlyDone, updatedLog?.isCompleted == true {
-            FirebaseAnalyticsHelper.logHabitCompleted(habitType: habit.title)
+        persist(log)
+        if !wasCompleted && log.isCompleted {
+            // Only the type: habit names are private
+            FirebaseAnalyticsHelper.logHabitCompleted(habitType: habit.typeRawValue)
         }
-        if habit.memoAfterCompletion, let updatedLog, updatedLog.isCompleted {
-            memoPromptLog = updatedLog
-            memoPromptHabitTitle = habit.title
-            memoDraft = updatedLog.memo
-            showMemoAlert = true
-        }
-        if let updatedLog {
-            syncLogToCloud(updatedLog, habitId: habit.id)
-        }
-        autoSyncDailyStats()
+        if log.isCompleted { promptForMemo(log, habit: habit) }
     }
 
     private func toggleSkip(for habit: Habit) {
@@ -609,77 +565,42 @@ struct TodayView: View {
             showPaywallSheet = true
             return
         }
-        let existing = logFor(habit: habit)
+        let log = HabitLog.findOrCreateLog(for: habit, on: selectedDate, context: modelContext)
         withAnimation(.snappySpring) {
-            if let existing {
-                existing.isSkipped.toggle()
-                existing.isCompleted = false
-                existing.isSlip = false
-                existing.progressValue = 0
-            } else {
-                let newLog = HabitLog(date: selectedDate, isCompleted: false, isSlip: false, isSkipped: true, habit: habit)
-                modelContext.insert(newLog)
-            }
+            log.isSkipped.toggle()
+            log.isCompleted = false
+            log.isSlip = false
+            log.progressValue = 0
         }
-        try? modelContext.save()
-        LocalJSONStore.save(modelContext: modelContext)
-        if let updated = logFor(habit: habit) {
-            syncLogToCloud(updated, habitId: habit.id)
-        }
-        autoSyncDailyStats()
+        persist(log)
     }
 
     private func markSlip(for habit: Habit) {
+        let log = HabitLog.findOrCreateLog(for: habit, on: selectedDate, context: modelContext)
         withAnimation(.snappySpring) {
-            HabitLog.toggleLog(
-                for: habit,
-                on: selectedDate,
-                asSlip: true,
-                context: modelContext
-            )
+            log.toggle(for: habit, asSlip: true)
         }
+        persist(log)
+        if log.isSlip { promptForMemo(log, habit: habit) }
+    }
+
+    private func promptForMemo(_ log: HabitLog, habit: Habit) {
+        guard habit.memoAfterCompletion else { return }
+        memoPromptLog = log
+        memoPromptHabitTitle = habit.title
+        memoDraft = log.memo
+        showMemoAlert = true
+    }
+
+    /// Saves locally, then pushes the log and today's totals to the cloud.
+    private func persist(_ log: HabitLog) {
         try? modelContext.save()
         LocalJSONStore.save(modelContext: modelContext)
-        let updatedLog = logFor(habit: habit)
-        if habit.memoAfterCompletion, let updatedLog, updatedLog.isSlip {
-            memoPromptLog = updatedLog
-            memoPromptHabitTitle = habit.title
-            memoDraft = updatedLog.memo
-            showMemoAlert = true
-        }
-        if let updatedLog {
-            syncLogToCloud(updatedLog, habitId: habit.id)
-        }
-        autoSyncDailyStats()
-    }
-
-    private func syncLogToCloud(_ log: HabitLog, habitId: UUID) {
-        guard syncService.isConfigured else { return }
-        let dto = CloudHabitLogDTO(
-            id: log.id,
-            habitId: habitId,
-            date: log.date,
-            isCompleted: log.isCompleted,
-            isSlip: log.isSlip
-        )
+        guard syncService.isConfigured, let habit = log.habit else { return }
+        let dto = CloudHabitLogDTO(log, habitId: habit.id)
         Task {
             await syncService.syncHabitLog(dto)
-        }
-    }
-
-    private func autoSyncDailyStats() {
-        guard syncService.isConfigured else { return }
-        let scheduled = scheduledHabits.count
-        let completed = completedCount
-        let rate = scheduled > 0 ? Double(completed) / Double(scheduled) : 0.0
-        let streak = habits.map { StreakCalculator.currentStreak(for: $0, asOf: selectedDate, logs: $0.logs) }.max() ?? 0
-        Task {
-            try? await syncService.syncDailyStats(
-                completedCount: completed,
-                scheduledCount: scheduled,
-                completionRate: rate,
-                activeStreak: streak
-            )
+            await syncService.syncTodayStats(habits: habits)
         }
     }
 }

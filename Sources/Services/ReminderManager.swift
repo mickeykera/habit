@@ -17,22 +17,53 @@ enum ReminderManager {
 
     // MARK: - Per-Habit Reminders
 
+    /// When a habit's reminders fire. Repeating triggers can't have an end date, so a habit that
+    /// ends soon gets one trigger per remaining day instead (refreshed whenever the app opens).
+    private static func reminderDays(for habit: Habit) -> (days: [(key: String, match: DateComponents)], repeats: Bool) {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        if let endDate = habit.endDate {
+            let end = calendar.startOfDay(for: endDate)
+            let remaining = calendar.dateComponents([.day], from: today, to: end).day ?? 0
+            if remaining < 0 { return ([], false) }
+            if remaining < 14 {
+                let days = (0...remaining)
+                    .compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+                    .filter { habit.isScheduled(on: $0) }
+                    .map { (key: DayKey.string(from: $0), match: calendar.dateComponents([.year, .month, .day], from: $0)) }
+                return (days, false)
+            }
+        }
+
+        switch habit.taskDaysMode {
+        case "month_days" where !habit.monthDays.isEmpty:
+            return (habit.monthDays.map { (key: "month\($0)", match: DateComponents(day: $0)) }, true)
+        case "everyday", "times_per_week", "month_days":
+            return ([(key: "daily", match: DateComponents())], true)
+        default:
+            let weekdays = habit.scheduleDays
+            if weekdays.isEmpty || weekdays.count == 7 {
+                return ([(key: "daily", match: DateComponents())], true)
+            }
+            // 1 = Sunday ... 7 = Saturday
+            return (weekdays.map { (key: "\($0)", match: DateComponents(weekday: $0 + 1)) }, true)
+        }
+    }
+
     static func scheduleNotifications(for habit: Habit) {
         let habitID = habit.id
         let title = habit.title
-        let scheduleDays = habit.scheduleDays
         let isArchived = habit.isArchived
         let times = habit.reminderTimes
         let isSilent = habit.reminderSoundName.lowercased() == "silent"
+        let schedule = reminderDays(for: habit)
 
         Task {
             await removeNotificationsAsync(for: habitID)
-            guard !isArchived, !times.isEmpty else { return }
+            guard !isArchived, !times.isEmpty, !schedule.days.isEmpty else { return }
             guard await requestPermission() else { return }
 
             let center = UNUserNotificationCenter.current()
-            let isEveryDay = scheduleDays.isEmpty || scheduleDays.count == 7
-
             for slot in times {
                 let slotKey = String(format: "%02d%02d", slot.hour, slot.minute)
                 let content = UNMutableNotificationContent()
@@ -40,39 +71,16 @@ enum ReminderManager {
                 content.body = "Time for: \(title)"
                 content.sound = isSilent ? nil : .default
 
-                if isEveryDay {
-                    var dateComponents = DateComponents()
-                    dateComponents.hour = slot.hour
-                    dateComponents.minute = slot.minute
-
-                    let trigger = UNCalendarNotificationTrigger(
-                        dateMatching: dateComponents,
-                        repeats: true
-                    )
+                for day in schedule.days {
+                    var match = day.match
+                    match.hour = slot.hour
+                    match.minute = slot.minute
                     let request = UNNotificationRequest(
-                        identifier: "\(habitID.uuidString)-daily-\(slotKey)",
+                        identifier: "\(habitID.uuidString)-\(day.key)-\(slotKey)",
                         content: content,
-                        trigger: trigger
+                        trigger: UNCalendarNotificationTrigger(dateMatching: match, repeats: schedule.repeats)
                     )
                     try? await center.add(request)
-                } else {
-                    for day in scheduleDays {
-                        var dateComponents = DateComponents()
-                        dateComponents.weekday = day + 1 // 1 = Sunday ... 7 = Saturday
-                        dateComponents.hour = slot.hour
-                        dateComponents.minute = slot.minute
-
-                        let trigger = UNCalendarNotificationTrigger(
-                            dateMatching: dateComponents,
-                            repeats: true
-                        )
-                        let request = UNNotificationRequest(
-                            identifier: "\(habitID.uuidString)-\(day)-\(slotKey)",
-                            content: content,
-                            trigger: trigger
-                        )
-                        try? await center.add(request)
-                    }
                 }
             }
         }

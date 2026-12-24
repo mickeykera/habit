@@ -61,6 +61,7 @@ struct AddHabitSheet: View {
     @State private var useCustomTerm: Bool = false
     @State private var customTermDaysText: String = "60"
 
+    @AppStorage("defaultHabitType") private var defaultHabitType: String = "build"
     @State private var showDeleteConfirmation: Bool = false
     @State private var showAdGate: Bool = false
     @State private var showPaywall: Bool = false
@@ -861,7 +862,8 @@ struct AddHabitSheet: View {
         habitDescription = ""
         customIcon = ""
         groupName = "General"
-        habitType = .build
+        selectedTags = []
+        habitType = HabitType(rawValue: defaultHabitType) ?? .build
         goalPeriodType = "day"
         goalPeriodDaysText = "1"
         targetValue = 1
@@ -937,6 +939,12 @@ struct AddHabitSheet: View {
         }
     }
 
+    /// New habits go to the end of the list, after archived ones too.
+    private var nextSortOrder: Int {
+        let habits = (try? modelContext.fetch(FetchDescriptor<Habit>())) ?? []
+        return (habits.map(\.sortOrder).max() ?? -1) + 1
+    }
+
     private func commitSave() {
         let trimmedTitle = title.trimmingCharacters(in: .whitespaces)
         guard !trimmedTitle.isEmpty else { return }
@@ -953,10 +961,10 @@ struct AddHabitSheet: View {
             }
         }()
         let resolvedTermDays = useCustomTerm ? max(1, Int(customTermDaysText) ?? 30) : termDays
-        let start = existingHabit?.startDate ?? Calendar.current.startOfDay(for: .now)
-        let end: Date? = resolvedTermDays > 0
-            ? Calendar.current.date(byAdding: .day, value: resolvedTermDays - 1, to: start)
-            : nil
+        let today = Calendar.current.startOfDay(for: .now)
+        // Keep an existing habit's (possibly open) start date so its history still counts
+        let start: Date? = existingHabit == nil ? today : existingHabit?.startDate
+        let end = endDate(termDays: resolvedTermDays, start: start ?? today, today: today)
 
         let savedHabit: Habit
         if let habit = existingHabit {
@@ -1007,7 +1015,8 @@ struct AddHabitSheet: View {
                 chartType: chartType,
                 termDays: resolvedTermDays,
                 startDate: start,
-                endDate: end
+                endDate: end,
+                sortOrder: nextSortOrder
             )
             modelContext.insert(habit)
             savedHabit = habit
@@ -1017,18 +1026,7 @@ struct AddHabitSheet: View {
         LocalJSONStore.save(modelContext: modelContext)
 
         if syncService.isConfigured {
-            let slots = savedHabit.reminderTimes
-            let dto = CloudHabitDTO(
-                id: savedHabit.id,
-                title: savedHabit.title,
-                typeRaw: savedHabit.typeRawValue,
-                scheduleDays: savedHabit.scheduleDays,
-                reminderHour: slots.first?.hour,
-                reminderMinute: slots.first?.minute,
-                reminderTimes: slots.map(\.storageKey),
-                sortOrder: savedHabit.sortOrder,
-                isArchived: savedHabit.isArchived
-            )
+            let dto = CloudHabitDTO(savedHabit)
             Task { await syncService.syncHabit(dto) }
         }
 
@@ -1041,6 +1039,17 @@ struct AddHabitSheet: View {
         dismiss()
     }
 
+    private func endDate(termDays: Int, start: Date, today: Date) -> Date? {
+        guard termDays > 0 else { return nil }
+        if let habit = existingHabit, habit.termDays == termDays, let current = habit.endDate {
+            return current
+        }
+        let calendar = Calendar.current
+        let end = calendar.date(byAdding: .day, value: termDays - 1, to: start) ?? start
+        // A new term that would already be over runs from today instead
+        return end < today ? calendar.date(byAdding: .day, value: termDays - 1, to: today) : end
+    }
+
     private func archiveHabit() {
         guard let habit = existingHabit else { return }
         habit.isArchived = true
@@ -1048,18 +1057,7 @@ struct AddHabitSheet: View {
         LocalJSONStore.save(modelContext: modelContext)
         ReminderManager.removeNotifications(for: habit.id)
         if syncService.isConfigured {
-            let slots = habit.reminderTimes
-            let dto = CloudHabitDTO(
-                id: habit.id,
-                title: habit.title,
-                typeRaw: habit.typeRawValue,
-                scheduleDays: habit.scheduleDays,
-                reminderHour: slots.first?.hour,
-                reminderMinute: slots.first?.minute,
-                reminderTimes: slots.map(\.storageKey),
-                sortOrder: habit.sortOrder,
-                isArchived: true
-            )
+            let dto = CloudHabitDTO(habit)
             Task { await syncService.syncHabit(dto) }
         }
         dismiss()

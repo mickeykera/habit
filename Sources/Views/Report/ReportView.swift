@@ -61,28 +61,8 @@ struct ReportView: View {
         }
     }
 
-    // MARK: - Day State Evaluation (Quit clean = met, Quit slip = negative)
-
-    private enum EvaluatedState {
-        case completed
-        case slipped
-        case missed
-        case notScheduled
-    }
-
-    private func evaluateState(habit: Habit, date: Date) -> EvaluatedState {
-        guard habit.isScheduled(on: date) else { return .notScheduled }
-        let day = calendar.startOfDay(for: date)
-        let log = habit.logs.first { calendar.isDate($0.date, inSameDayAs: day) }
-        if habit.type == .quit {
-            if log?.isSlip == true { return .slipped }
-            let createdDay = calendar.startOfDay(for: habit.createdAt)
-            if day < createdDay && log == nil { return .notScheduled }
-            if day > calendar.startOfDay(for: .now) { return .notScheduled }
-            return .completed
-        } else {
-            return (log?.isCompleted == true) ? .completed : .missed
-        }
+    private var evaluators: [HabitDayEvaluator] {
+        habits.map { HabitDayEvaluator(habit: $0, logs: $0.logs) }
     }
 
     // MARK: - Top Pill Segmented Switcher
@@ -194,18 +174,8 @@ struct ReportView: View {
     private var weeklyReportSection: some View {
         let weekDates = generateWeekDates()
         let stats = computeWeeklyStats(weekDates: weekDates)
-        let dailyBars = weekDates.map { date -> Double in
-            var s = 0
-            var d = 0
-            for habit in habits {
-                switch evaluateState(habit: habit, date: date) {
-                case .completed: s += 1; d += 1
-                case .slipped, .missed: s += 1
-                case .notScheduled: break
-                }
-            }
-            return s > 0 ? Double(d) / Double(s) : 0
-        }
+        let evaluators = self.evaluators
+        let dailyBars = weekDates.map { CompletionTally(evaluators, on: [$0]).rate }
 
         return VStack(spacing: 16) {
             dateNavHeader(title: weekRangeString, onPrev: { changeWeek(by: -1) }, onNext: { changeWeek(by: 1) })
@@ -224,7 +194,7 @@ struct ReportView: View {
                 weeklyMatrixCard(weekDates: weekDates)
                 HStack(spacing: 8) {
                     kpiFooterCell(title: "Met %", value: "\(stats.metPercent)%")
-                    kpiFooterCell(title: "Best Day", value: stats.bestDayLabel)
+                    kpiFooterCell(title: "Best Day", value: stats.bestDay.map { String($0.name.prefix(3)) } ?? "—")
                     kpiFooterCell(title: "Total Done", value: "\(stats.totalDone)")
                     kpiFooterCell(title: "Best Streak", value: "\(stats.bestStreak)d")
                 }
@@ -257,10 +227,9 @@ struct ReportView: View {
             .padding(.bottom, 10)
 
             ForEach(habits) { habit in
-                let states = weekDates.map { evaluateState(habit: habit, date: $0) }
-                let sched = states.filter { $0 != .notScheduled }.count
-                let done = states.filter { $0 == .completed }.count
-                let rate = sched > 0 ? Double(done) / Double(sched) : 0
+                let evaluator = HabitDayEvaluator(habit: habit, logs: habit.logs)
+                let states = weekDates.map { evaluator.status(on: $0) }
+                let tally = CompletionTally(states)
 
                 HStack(spacing: 0) {
                     HStack(spacing: 6) {
@@ -283,10 +252,10 @@ struct ReportView: View {
                             .frame(width: 28)
                     }
 
-                    Text("\(Int(round(rate * 100)))%")
+                    Text(tally.scheduled > 0 ? "\(tally.percent)%" : "—")
                         .font(.hostGrotesk(.semibold, size: 11))
                         .monospacedDigit()
-                        .foregroundStyle(rate >= 0.999 && sched > 0 ? Color.cobaltBlue : Color.secondaryText)
+                        .foregroundStyle(tally.isPerfect ? Color.cobaltBlue : Color.secondaryText)
                         .frame(width: 44, alignment: .trailing)
                 }
                 .padding(.vertical, 8)
@@ -294,11 +263,11 @@ struct ReportView: View {
 
             let bestDay = computeBestDay(weekDates: weekDates)
             HStack {
-                Text("Best Day · \(bestDay.name)")
+                Text("Best Day · \(bestDay?.name ?? "—")")
                     .font(.hostGrotesk(.medium, size: 13))
                     .foregroundStyle(Color.primaryText)
                 Spacer()
-                Text("\(Int(round(bestDay.rate * 100)))% completed")
+                Text("\(Int(((bestDay?.rate ?? 0) * 100).rounded()))% completed")
                     .font(.hostGrotesk(.semibold, size: 12))
                     .monospacedDigit()
                     .foregroundStyle(Color.cobaltBlue)
@@ -315,7 +284,7 @@ struct ReportView: View {
     }
 
     @ViewBuilder
-    private func cellBadge(for state: EvaluatedState) -> some View {
+    private func cellBadge(for state: DayStatus) -> some View {
         switch state {
         case .completed:
             RoundedRectangle(cornerRadius: 4)
@@ -332,6 +301,10 @@ struct ReportView: View {
                 .fill(Color.pageGround)
                 .frame(width: 17, height: 17)
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.hairline, lineWidth: 1))
+        case .skipped:
+            Text("»")
+                .font(.system(size: 12))
+                .foregroundStyle(Color.mutedText)
         case .notScheduled:
             Text("—")
                 .font(.system(size: 11))
@@ -377,19 +350,19 @@ struct ReportView: View {
                 .buttonStyle(.plain)
             } else {
                 ForEach(habits) { habit in
-                    let done = dates.filter { evaluateState(habit: habit, date: $0) == .completed }.count
+                    let tally = CompletionTally([HabitDayEvaluator(habit: habit, logs: habit.logs)], on: dates)
                     let streak = StreakCalculator.currentStreak(for: habit, asOf: dates.last ?? .now, logs: habit.logs)
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(habit.title)
                                 .font(.hostGrotesk(.semibold, size: 13))
                                 .foregroundStyle(Color.primaryText)
-                            Text("\(done)/\(dates.count) days · \(streak)d streak · \(habit.chartType.capitalized) chart")
+                            Text("\(tally.done)/\(tally.scheduled) days · \(streak)d streak · \(habit.chartType.capitalized) chart")
                                 .font(.hostGrotesk(.regular, size: 11))
                                 .foregroundStyle(Color.mutedText)
                         }
                         Spacer()
-                        Text("\(dates.isEmpty ? 0 : Int(round(Double(done) / Double(dates.count) * 100)))%")
+                        Text("\(tally.percent)%")
                             .font(.hostGrotesk(.bold, size: 13))
                             .monospacedDigit()
                             .foregroundStyle(Color.cobaltBlue)
@@ -413,32 +386,11 @@ struct ReportView: View {
             comps.day = d
             return calendar.date(from: comps)
         }
-        var mSched = 0
-        var mDone = 0
-        for d in monthDates {
-            for h in habits {
-                switch evaluateState(habit: h, date: d) {
-                case .completed: mSched += 1; mDone += 1
-                case .slipped, .missed: mSched += 1
-                case .notScheduled: break
-                }
-            }
-        }
-        let mPct = mSched > 0 ? Int(round(Double(mDone) / Double(mSched) * 100)) : 0
-        let weekBars = (0..<4).map { idx -> Double in
-            let slice = Array(monthDates.dropFirst(idx * 7).prefix(7))
-            var ws = 0
-            var wd = 0
-            for d in slice {
-                for h in habits {
-                    switch evaluateState(habit: h, date: d) {
-                    case .completed: ws += 1; wd += 1
-                    case .slipped, .missed: ws += 1
-                    case .notScheduled: break
-                    }
-                }
-            }
-            return ws > 0 ? Double(wd) / Double(ws) : 0
+        let evaluators = self.evaluators
+        let monthTally = CompletionTally(evaluators, on: monthDates)
+        // Days 29-31 get their own bar instead of being dropped
+        let weekBars = stride(from: 0, to: monthDates.count, by: 7).map { start in
+            CompletionTally(evaluators, on: Array(monthDates[start..<min(start + 7, monthDates.count)])).rate
         }
 
         return VStack(spacing: 16) {
@@ -446,10 +398,10 @@ struct ReportView: View {
 
             heroSummaryCard(
                 eyebrow: "MONTHLY OVERVIEW",
-                percent: mPct,
-                subtitle: "\(mDone) completed check-ins across \(daysInMonth) days",
+                percent: monthTally.percent,
+                subtitle: "\(monthTally.done) completed check-ins across \(daysInMonth) days",
                 bars: weekBars,
-                labels: ["W1", "W2", "W3", "W4"]
+                labels: weekBars.indices.map { "W\($0 + 1)" }
             )
 
             if habits.isEmpty {
@@ -467,25 +419,13 @@ struct ReportView: View {
 
     private func miniMonthlyCard(for habit: Habit) -> some View {
         let daysInMonth = calendar.range(of: .day, in: .month, for: selectedMonth)?.count ?? 30
-        var completedCount = 0
-        var scheduledCount = 0
-        var daysData: [(day: Int, state: EvaluatedState)] = []
-
-        for d in 1...daysInMonth {
+        let evaluator = HabitDayEvaluator(habit: habit, logs: habit.logs)
+        let daysData = (1...daysInMonth).compactMap { day -> (day: Int, state: DayStatus)? in
             var comps = calendar.dateComponents([.year, .month], from: selectedMonth)
-            comps.day = d
-            if let date = calendar.date(from: comps) {
-                let st = evaluateState(habit: habit, date: date)
-                if st != .notScheduled {
-                    scheduledCount += 1
-                    if st == .completed { completedCount += 1 }
-                }
-                daysData.append((day: d, state: st))
-            }
+            comps.day = day
+            return calendar.date(from: comps).map { (day: day, state: evaluator.status(on: $0)) }
         }
-
-        let rate = scheduledCount > 0 ? Double(completedCount) / Double(scheduledCount) : 0
-        let isPerfect = rate >= 0.999 && scheduledCount > 0
+        let tally = CompletionTally(daysData.map(\.state))
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
@@ -504,7 +444,7 @@ struct ReportView: View {
 
                 Spacer()
 
-                if isPerfect {
+                if tally.isPerfect {
                     Text("PERFECT")
                         .font(.hostGrotesk(.bold, size: 9))
                         .foregroundStyle(Color.cobaltLabel)
@@ -523,7 +463,8 @@ struct ReportView: View {
                             .fill(
                                 item.state == .completed ? Color.cobaltBlue :
                                 (item.state == .slipped ? Color.red :
-                                 (item.state == .missed ? Color.pageGround : Color.clear))
+                                 (item.state == .missed ? Color.pageGround :
+                                  (item.state == .skipped ? Color.hairline : Color.clear)))
                             )
                             .frame(height: 15)
 
@@ -536,12 +477,12 @@ struct ReportView: View {
             }
 
             HStack {
-                Text("\(Int(round(rate * 100)))%")
+                Text("\(tally.percent)%")
                     .font(.hostGrotesk(.bold, size: 14))
                     .monospacedDigit()
                     .foregroundStyle(Color.cobaltBlue)
                 Spacer()
-                Text("\(completedCount)d done")
+                Text("\(tally.done)d done")
                     .font(.hostGrotesk(.medium, size: 11))
                     .monospacedDigit()
                     .foregroundStyle(Color.secondaryText)
@@ -626,17 +567,18 @@ struct ReportView: View {
                     Text(habit.title)
                         .font(.hostGrotesk(.semibold, size: 15))
                         .foregroundStyle(Color.primaryText)
+                        .lineLimit(1)
                 }
 
                 Spacer()
 
                 HStack(spacing: 6) {
-                    Text("\(String(format: "%.1f", stats.rate * 100))%")
+                    Text("\(String(format: "%.1f", stats.tally.rate * 100))%")
                         .font(.hostGrotesk(.bold, size: 15))
                         .monospacedDigit()
                         .foregroundStyle(Color.cobaltBlue)
                     Text("·").foregroundStyle(Color.mutedText)
-                    Text("\(stats.totalDone)D")
+                    Text("\(stats.tally.done)D")
                         .font(.hostGrotesk(.semibold, size: 13))
                         .monospacedDigit()
                         .foregroundStyle(Color.secondaryText)
@@ -645,12 +587,11 @@ struct ReportView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 3) {
-                    ForEach(0..<52, id: \.self) { weekIndex in
+                    ForEach(stats.weeks.indices, id: \.self) { weekIndex in
                         VStack(spacing: 3) {
                             ForEach(0..<7, id: \.self) { dayOfWeek in
-                                let cellState = stats.grid[weekIndex * 7 + dayOfWeek]
                                 RoundedRectangle(cornerRadius: 2)
-                                    .fill(cellState == 1 ? Color.cobaltBlue : (cellState == -1 ? Color.red : Color.pageGround))
+                                    .fill(yearCellColor(stats.weeks[weekIndex][dayOfWeek]))
                                     .frame(width: 9, height: 9)
                             }
                         }
@@ -775,116 +716,76 @@ struct ReportView: View {
         let rate: Double
     }
 
-    private func computeBestDay(weekDates: [Date]) -> BestDayInfo {
-        var bestName = "Monday"
-        var maxRate: Double = -1
+    /// The day with the highest completion rate, or nil when nothing was completed that week.
+    private func computeBestDay(weekDates: [Date]) -> BestDayInfo? {
+        let evaluators = self.evaluators
         let dayFullNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-
-        for (i, date) in weekDates.enumerated() {
-            var sched = 0
-            var done = 0
-            for habit in habits {
-                switch evaluateState(habit: habit, date: date) {
-                case .completed: sched += 1; done += 1
-                case .slipped, .missed: sched += 1
-                case .notScheduled: break
-                }
-            }
-            guard sched > 0 else { continue }
-            let rate = Double(done) / Double(sched)
-            if rate > maxRate {
-                maxRate = rate
-                bestName = dayFullNames[i]
+        var best: BestDayInfo?
+        for (name, date) in zip(dayFullNames, weekDates) {
+            let rate = CompletionTally(evaluators, on: [date]).rate
+            if rate > (best?.rate ?? 0) {
+                best = BestDayInfo(name: name, rate: rate)
             }
         }
-        return BestDayInfo(name: bestName, rate: max(0, maxRate))
+        return best
     }
 
     private struct WeeklyKpis {
         let metPercent: Int
-        let bestDayLabel: String
+        let bestDay: BestDayInfo?
         let totalDone: Int
         let totalScheduled: Int
         let bestStreak: Int
     }
 
     private func computeWeeklyStats(weekDates: [Date]) -> WeeklyKpis {
-        var totalScheduled = 0
-        var totalCompleted = 0
-
-        for date in weekDates {
-            for habit in habits {
-                switch evaluateState(habit: habit, date: date) {
-                case .completed: totalScheduled += 1; totalCompleted += 1
-                case .slipped, .missed: totalScheduled += 1
-                case .notScheduled: break
-                }
-            }
-        }
-
-        let met = totalScheduled > 0 ? Int(round((Double(totalCompleted) / Double(totalScheduled)) * 100)) : 0
-        let bestDay = computeBestDay(weekDates: weekDates)
-        var maxStreak = 0
-        for habit in habits {
-            let streak = StreakCalculator.currentStreak(for: habit, asOf: weekDates.last ?? Date.now, logs: habit.logs)
-            if streak > maxStreak { maxStreak = streak }
-        }
-
+        let tally = CompletionTally(evaluators, on: weekDates)
+        let end = weekDates.last ?? .now
         return WeeklyKpis(
-            metPercent: met,
-            bestDayLabel: String(bestDay.name.prefix(3)),
-            totalDone: totalCompleted,
-            totalScheduled: totalScheduled,
-            bestStreak: maxStreak
+            metPercent: tally.percent,
+            bestDay: computeBestDay(weekDates: weekDates),
+            totalDone: tally.done,
+            totalScheduled: tally.scheduled,
+            bestStreak: habits.map { StreakCalculator.bestStreak(for: $0, asOf: end, logs: $0.logs) }.max() ?? 0
         )
     }
 
     private struct YearlyStats {
-        let rate: Double
-        let totalDone: Int
-        let grid: [Int] // 1 = done, -1 = slipped, 0 = empty
+        let tally: CompletionTally
+        /// Whole Monday-based weeks covering the year; nil marks days of the neighbouring years.
+        let weeks: [[DayStatus?]]
     }
 
     private func computeYearlyStats(for habit: Habit, year: Int) -> YearlyStats {
-        var comps = DateComponents()
-        comps.year = year
-        comps.month = 1
-        comps.day = 1
-        guard let yearStart = calendar.date(from: comps) else {
-            return YearlyStats(rate: 0, totalDone: 0, grid: Array(repeating: 0, count: 364))
+        guard let yearStart = calendar.date(from: DateComponents(year: year, month: 1, day: 1)),
+              let yearEnd = calendar.date(from: DateComponents(year: year + 1, month: 1, day: 1)) else {
+            return YearlyStats(tally: CompletionTally(), weeks: [])
         }
 
-        let weekday = calendar.component(.weekday, from: yearStart)
-        let offset = (weekday + 5) % 7
-        let gridStart = calendar.date(byAdding: .day, value: -offset, to: yearStart) ?? yearStart
-
-        var grid: [Int] = []
-        var totalDone = 0
-        var totalSched = 0
-
-        for dayOffset in 0..<364 {
-            if let date = calendar.date(byAdding: .day, value: dayOffset, to: gridStart) {
-                switch evaluateState(habit: habit, date: date) {
-                case .completed:
-                    totalSched += 1
-                    totalDone += 1
-                    grid.append(1)
-                case .slipped:
-                    totalSched += 1
-                    grid.append(-1)
-                case .missed:
-                    totalSched += 1
-                    grid.append(0)
-                case .notScheduled:
-                    grid.append(0)
-                }
-            } else {
-                grid.append(0)
-            }
+        let evaluator = HabitDayEvaluator(habit: habit, logs: habit.logs)
+        var weeks: [[DayStatus?]] = []
+        var monday = DayKey.weekStart(for: yearStart)
+        while monday < yearEnd {
+            weeks.append((0..<7).map { offset -> DayStatus? in
+                guard let date = calendar.date(byAdding: .day, value: offset, to: monday),
+                      date >= yearStart, date < yearEnd else { return nil }
+                return evaluator.status(on: date)
+            })
+            guard let next = calendar.date(byAdding: .day, value: 7, to: monday) else { break }
+            monday = next
         }
 
-        let rate = totalSched > 0 ? Double(totalDone) / Double(totalSched) : 0
-        return YearlyStats(rate: rate, totalDone: totalDone, grid: grid)
+        return YearlyStats(tally: CompletionTally(weeks.flatMap { $0 }.compactMap { $0 }), weeks: weeks)
+    }
+
+    private func yearCellColor(_ status: DayStatus?) -> Color {
+        switch status {
+        case .completed: Color.cobaltBlue
+        case .slipped: Color.red
+        case .skipped: Color.hairline
+        case .missed, .notScheduled: Color.pageGround
+        case nil: Color.clear
+        }
     }
 
     private var milestonesAndStrengthCard: some View {

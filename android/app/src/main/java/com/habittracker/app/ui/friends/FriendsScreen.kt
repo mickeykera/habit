@@ -1,5 +1,7 @@
 package com.habittracker.app.ui.friends
 
+import com.habittracker.app.domain.HabitDayEvaluator
+import com.habittracker.app.domain.CompletionTally
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -95,19 +97,9 @@ fun FriendsScreen(
             "This Month" -> today.withDayOfMonth(1)
             else -> today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         }
-        val completedKeys = allLogs.filter { it.isCompleted }.map { it.habitId to it.dateString }.toSet()
-        var scheduledCount = 0
-        var completedCount = 0
-        var d = startDate
-        while (!d.isAfter(today)) {
-            val weekday = d.dayOfWeek.value % 7
-            val scheduled = habits.filter { it.isScheduledOn(weekday) }
-            scheduledCount += scheduled.size
-            val dateStr = d.toString()
-            completedCount += scheduled.count { (it.id to dateStr) in completedKeys }
-            d = d.plusDays(1)
-        }
-        if (scheduledCount > 0) completedCount.toDouble() / scheduledCount else 0.0
+        val logsByHabit = allLogs.groupBy { it.habitId }
+        val dates = generateSequence(startDate) { it.plusDays(1) }.takeWhile { !it.isAfter(today) }.toList()
+        CompletionTally.of(habits.map { HabitDayEvaluator(it, logsByHabit[it.id].orEmpty(), today) }, dates).rate
     }
     val myRank = remember(friends, myRate) {
         friends.count { it.completionRate > myRate } + 1

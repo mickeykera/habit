@@ -1,5 +1,8 @@
 package com.habittracker.app.data
 
+import org.json.JSONException
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -17,6 +20,7 @@ import java.util.UUID
 object LocalJsonStore {
     const val FILE_NAME = "habit_tracker_data.json"
     private const val PREFS_NAME = "habit_tracker_prefs"
+    private val saveMutex = Mutex()
 
     fun internalFile(context: Context): File =
         File(context.applicationContext.filesDir, FILE_NAME)
@@ -31,11 +35,13 @@ object LocalJsonStore {
             allLogs.addAll(habitDao.getLogsForHabit(h.id))
         }
         val json = buildBackupJson(context.applicationContext, habits, allLogs).toString(2)
-        writeAtomically(internalFile(context), json)
-        externalFile(context)?.let { ext ->
-            try {
-                writeAtomically(ext, json)
-            } catch (_: Exception) {
+        saveMutex.withLock {
+            writeAtomically(internalFile(context), json)
+            externalFile(context)?.let { ext ->
+                try {
+                    writeAtomically(ext, json)
+                } catch (_: Exception) {
+                }
             }
         }
         try {
@@ -64,11 +70,23 @@ object LocalJsonStore {
         importJson(context, habitDao, text, restorePreferences = true) > 0
     }
 
+    /** Imports a backup and returns how many habits it held; 0 if the text isn't a valid backup. */
     suspend fun importJson(
         context: Context,
         habitDao: HabitDao,
         jsonText: String,
         restorePreferences: Boolean = false
+    ): Int = try {
+        importParsedJson(context, habitDao, jsonText, restorePreferences)
+    } catch (_: JSONException) {
+        0
+    }
+
+    private suspend fun importParsedJson(
+        context: Context,
+        habitDao: HabitDao,
+        jsonText: String,
+        restorePreferences: Boolean
     ): Int = withContext(Dispatchers.IO) {
         val trimmed = jsonText.trim()
         if (trimmed.isEmpty()) return@withContext 0
@@ -131,7 +149,13 @@ object LocalJsonStore {
             val obj = habitsArray.optJSONObject(i) ?: continue
             val title = obj.optString("title", "").trim()
             if (title.isEmpty()) continue
-            val id = obj.optString("id", "").takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+            val rawId = obj.optString("id", "").takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+            // iOS backups use upper-case UUIDs, the cloud returns lower-case ones
+            val id = if (habitDao.getHabitById(rawId) != null) {
+                rawId
+            } else {
+                runCatching { UUID.fromString(rawId).toString() }.getOrDefault(rawId)
+            }
             val type = obj.optString("type", HabitType.BUILD.value)
 
             val scheduleDaysList = mutableListOf<Int>()
@@ -176,7 +200,7 @@ object LocalJsonStore {
                 description = obj.optString("description", ""),
                 customIcon = obj.optString("customIcon", ""),
                 groupName = obj.optString("groupName", "General").ifBlank { "General" },
-                tags = obj.optString("tags", ""),
+                tags = parseTags(obj),
                 type = type,
                 goalPeriodType = obj.optString("goalPeriodType", "day").ifBlank { "day" },
                 goalPeriodDays = maxOf(1, obj.optInt("goalPeriodDays", 1)),
@@ -289,7 +313,7 @@ object LocalJsonStore {
                 put("description", habit.description)
                 put("customIcon", habit.customIcon)
                 put("groupName", habit.groupName)
-                put("tags", habit.tags)
+                put("tags", JSONArray(habit.getTagList()))
                 put("type", habit.type)
                 put("goalPeriodType", habit.goalPeriodType)
                 put("goalPeriodDays", habit.goalPeriodDays)
@@ -348,6 +372,12 @@ object LocalJsonStore {
             put("moods", moodsObj)
             put("habits", habitsArr)
         }
+    }
+
+    /** Tags are a list in current backups and a comma-separated string in older Android ones. */
+    private fun parseTags(obj: JSONObject): String {
+        val list = obj.optJSONArray("tags") ?: return if (obj.isNull("tags")) "" else obj.optString("tags", "")
+        return (0 until list.length()).map { list.optString(it).trim() }.filter { it.isNotEmpty() }.joinToString(",")
     }
 
     private fun writeAtomically(target: File, contents: String) {
