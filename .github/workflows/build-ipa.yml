@@ -62,7 +62,7 @@ jobs:
               text = re.sub(r'(iosRewardedAdUnitID:\s*String\s*=\s*")[^"]+(")', lambda m: f"{m.group(1)}{val}{m.group(2)}", text)
           vip_raw = os.environ.get("PRO_VIP_EMAILS", "").strip()
           if vip_raw:
-              base_emails = ["owner@example.com"] + [e.strip().lower() for e in vip_raw.split(",") if e.strip()]
+              base_emails = [e.strip().lower() for e in vip_raw.split(",") if e.strip()]
               emails = [f'"{e}"' for e in dict.fromkeys(base_emails)]
               text = re.sub(r'complimentaryProEmails: \[String\] = \[[^\]]*\]', f'complimentaryProEmails: [String] = [{", ".join(emails)}]', text)
           p.write_text(text)
@@ -183,7 +183,7 @@ jobs:
               text = re.sub(r'(ANDROID_REWARDED_AD_UNIT_ID:\s*String\s*=\s*")[^"]+(")', lambda m: f"{m.group(1)}{val}{m.group(2)}", text)
           vip_raw = os.environ.get("PRO_VIP_EMAILS", "").strip()
           if vip_raw:
-              base_emails = ["owner@example.com"] + [e.strip().lower() for e in vip_raw.split(",") if e.strip()]
+              base_emails = [e.strip().lower() for e in vip_raw.split(",") if e.strip()]
               emails = [f'"{e}"' for e in dict.fromkeys(base_emails)]
               text = re.sub(r'COMPLIMENTARY_PRO_EMAILS: List<String> = (?:emptyList\(\)|listOf\([^\)]*\))', f'COMPLIMENTARY_PRO_EMAILS: List<String> = listOf({", ".join(emails)})', text)
           p.write_text(text)

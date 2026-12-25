@@ -601,9 +601,9 @@ final class SupabaseSyncService {
         return resolved
     }
 
-    /// Other admin accounts get Pro, but only the owner can give it away.
+    /// The database decides who is an admin; only the owner's account is (make_admin in schema.sql).
     var canGivePro: Bool {
-        isAuthenticated && isAdmin && AppConfig.isOwnerEmail(currentUserEmail)
+        isAuthenticated && isAdmin
     }
 
     /// Load all complimentary Pro grants (owner only).

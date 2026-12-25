@@ -617,4 +617,5 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE user_preferences TO authenticated;
 -- ============================================================
 -- OWNER / ADMIN ACCOUNT SEED
 -- ============================================================
-SELECT make_admin('owner@example.com');
+-- Run this once in the SQL Editor with your own email. Don't save the email in this file: the repo is public.
+--   SELECT make_admin('owner@example.com');

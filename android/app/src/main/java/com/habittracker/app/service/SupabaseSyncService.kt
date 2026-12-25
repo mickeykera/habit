@@ -465,9 +465,9 @@ class SupabaseSyncService(context: Context) {
         resolved
     }
 
-    /** Other admin accounts get Pro, but only the owner can give it away. */
+    /** The database decides who is an admin; only the owner's account is (make_admin in schema.sql). */
     val canGivePro: Boolean
-        get() = isAuthenticated && isAdmin && AppConfig.isOwnerEmail(currentUserEmail)
+        get() = isAuthenticated && isAdmin
 
     suspend fun loadProGrants(): Result<List<ProGrantRow>> = withContext(Dispatchers.IO) {
         if (!ensureSession() || !canGivePro) {

@@ -31,19 +31,10 @@ public enum AppConfig {
     public static let proMonthlyProductID: String = "habittracker_pro_monthly"
     public static let proYearlyProductID: String = "habittracker_pro_yearly"
 
-    // MARK: - Owner
-
-    /// The only account that can see and use "Give someone Pro".
-    public static let ownerEmail: String = "owner@example.com"
-
-    public static func isOwnerEmail(_ email: String?) -> Bool {
-        email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == ownerEmail
-    }
-
     // MARK: - Complimentary VIP Pro Emails
 
-    /// Add emails here (or inject via CI secret PRO_VIP_EMAILS) to grant ad-free Pro to specific accounts.
-    public static let complimentaryProEmails: [String] = [ownerEmail]
+    /// Keep real emails out of this file: inject them with the CI secret PRO_VIP_EMAILS to grant ad-free Pro to specific accounts.
+    public static let complimentaryProEmails: [String] = []
 
     public static func isComplimentaryProEmail(_ email: String?) -> Bool {
         guard let normalized = email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
