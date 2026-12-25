@@ -439,7 +439,7 @@ struct TodayView: View {
         let target = max(1, habit.targetValue)
         animated {
             if target > 1, habit.type == .build {
-                log.progressValue = wasCompleted ? 0 : (completeWhole ? target : min(target, log.progressValue + HabitAmount.step(for: habit.unit)))
+                log.progressValue = wasCompleted ? 0 : (completeWhole ? target : HabitAmount.afterTap(log.progressValue, target: target, unit: habit.unit))
                 log.isCompleted = log.progressValue >= target
                 log.isSlip = false
                 log.isSkipped = false

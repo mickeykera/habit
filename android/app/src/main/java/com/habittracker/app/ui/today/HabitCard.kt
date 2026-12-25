@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.habittracker.app.data.Habit
 import com.habittracker.app.data.HabitLog
 import com.habittracker.app.data.HabitType
+import com.habittracker.app.domain.HabitAmount
 import com.habittracker.app.domain.HabitColor
 import com.habittracker.app.domain.color
 import com.habittracker.app.theme.AppType
@@ -244,7 +245,7 @@ private fun CardMenu(habit: Habit, state: CheckState, target: Int, canSkip: Bool
     Box {
         AppIconButton(Icons.Rounded.MoreVert, "Options for ${habit.title}", onClick = { open = true }, tint = MutedText)
         AppMenu(expanded = open, onDismiss = { open = false }) {
-            if (target > 1 && (state == CheckState.OPEN || state == CheckState.SKIPPED)) {
+            if (target > 1 && !HabitAmount.completesInOneTap(habit.unit) && (state == CheckState.OPEN || state == CheckState.SKIPPED)) {
                 AppMenuItem("Mark as done", Icons.Rounded.DoneAll) { open = false; actions.onCompleteAll() }
             }
             AppMenuItem("Details and notes", Icons.Rounded.BarChart) { open = false; actions.onOpenDetails() }

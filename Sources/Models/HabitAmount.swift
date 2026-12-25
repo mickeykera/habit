@@ -18,8 +18,15 @@ enum HabitAmount {
         }
     }
 
-    /// What one tap on a habit adds.
-    static func step(for unit: String) -> Int { profile(unit).step }
+    /// Time is done in one go, so a tap completes it; everything else counts up.
+    static func completesInOneTap(_ unit: String) -> Bool {
+        ["min", "hr"].contains(unit.trimmingCharacters(in: .whitespaces).lowercased())
+    }
+
+    /// Progress after one tap on a habit that isn't done yet.
+    static func afterTap(_ progress: Int, target: Int, unit: String) -> Int {
+        completesInOneTap(unit) ? target : min(target, progress + profile(unit).step)
+    }
 
     static func standard(for unit: String) -> Int { profile(unit).standard }
 

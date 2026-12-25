@@ -263,7 +263,7 @@ fun TodayScreen(
                 val progress = when {
                     log.isCompleted -> 0
                     completeWhole -> target
-                    else -> minOf(target, log.progressValue + HabitAmount.step(habit.unit))
+                    else -> HabitAmount.afterTap(log.progressValue, target, habit.unit)
                 }
                 log.copy(
                     isCompleted = progress >= target,

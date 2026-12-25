@@ -21,8 +21,12 @@ object HabitAmount {
 
     fun default(unit: String): Int = profile(unit).default
 
-    /** How much one tap adds. */
-    fun step(unit: String): Int = profile(unit).step
+    /** Time is done in one go, so a tap completes it; everything else counts up. */
+    fun completesInOneTap(unit: String): Boolean = unit.trim().lowercase() in setOf("min", "hr")
+
+    /** Progress after one tap on a habit that isn't done yet. */
+    fun afterTap(progress: Int, target: Int, unit: String): Int =
+        if (completesInOneTap(unit)) target else minOf(target, progress + profile(unit).step)
 
     fun quickPicks(unit: String): List<Int> = profile(unit).quick
 

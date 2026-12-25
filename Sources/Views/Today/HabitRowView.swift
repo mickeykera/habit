@@ -136,7 +136,7 @@ struct HabitRowView: View {
 
     @ViewBuilder
     private var menuItems: some View {
-        if target > 1, state == .open || state == .skipped {
+        if target > 1, !HabitAmount.completesInOneTap(habit.unit), state == .open || state == .skipped {
             Button("Mark as done", systemImage: "checkmark.circle", action: actions.completeAll)
         }
         Button("Details and notes", systemImage: "chart.bar", action: actions.openDetails)
