@@ -924,8 +924,9 @@ final class SupabaseSyncService {
     func syncTodayStats(habits: [Habit]) async {
         guard isConfigured, isAuthenticated else { return }
         let active = habits.filter { !$0.isArchived }
-        let tally = CompletionTally(active.map { HabitDayEvaluator(habit: $0, logs: $0.logs) }, on: [.now])
-        let streak = active.map { StreakCalculator.currentStreak(for: $0, asOf: .now, logs: $0.logs) }.max() ?? 0
+        let days = active.map { HabitDayEvaluator($0) }
+        let tally = CompletionTally(days, on: [.now])
+        let streak = days.map { StreakCalculator.currentStreak($0, asOf: .now) }.max() ?? 0
         try? await syncDailyStats(
             completedCount: tally.done,
             scheduledCount: tally.scheduled,

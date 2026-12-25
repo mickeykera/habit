@@ -3,6 +3,7 @@ package com.habittracker.app.domain
 import com.habittracker.app.data.Habit
 import com.habittracker.app.data.HabitLog
 import com.habittracker.app.data.HabitType
+import com.habittracker.app.data.parseDay
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -43,9 +44,11 @@ class HabitDayEvaluator(
 ) {
     private val logsByDate: Map<LocalDate, HabitLog> = buildMap {
         for (log in logs) {
-            runCatching { LocalDate.parse(log.dateString) }.getOrNull()?.let { put(it, log) }
+            parseDay(log.dateString)?.let { put(it, log) }
         }
     }
+
+    private val schedule = habit.schedule()
 
     /** First day that counts: the creation day, or an earlier back-filled check-in. */
     val trackingStart: LocalDate = run {
@@ -68,14 +71,14 @@ class HabitDayEvaluator(
         }
         return when {
             log?.isCompleted == true -> DayStatus.COMPLETED
-            log?.isSkipped == true && habit.isScheduledOnDate(date) -> DayStatus.SKIPPED
+            log?.isSkipped == true && schedule.includes(date) -> DayStatus.SKIPPED
             !isDue(date) || isSpareWeeklyDay(date) -> DayStatus.NOT_SCHEDULED
             else -> DayStatus.MISSED
         }
     }
 
     private fun isDue(date: LocalDate): Boolean =
-        !date.isAfter(today) && !date.isBefore(trackingStart) && habit.isScheduledOnDate(date)
+        !date.isAfter(today) && !date.isBefore(trackingStart) && schedule.includes(date)
 
     /**
      * A "3 times per week" habit has 4 spare days each Monday-based week. The first open days
@@ -93,6 +96,18 @@ class HabitDayEvaluator(
         }
         return openDays <= spareDays
     }
+}
+
+/** Everything the screens show about the past, prepared once for all active habits. */
+class HabitHistory(val habits: List<Habit>, val logs: List<HabitLog>, val today: LocalDate) {
+    val logsByHabit: Map<String, List<HabitLog>> = logs.groupBy { it.habitId }
+    val days: List<HabitDayEvaluator> = habits.map { HabitDayEvaluator(it, logsOf(it), today) }
+    private val daysById = days.associateBy { it.habit.id }
+    private val logsByDay = logs.associateBy { it.habitId to it.dateString }
+
+    fun logsOf(habit: Habit): List<HabitLog> = logsByHabit[habit.id].orEmpty()
+    fun daysOf(habit: Habit): HabitDayEvaluator = daysById[habit.id] ?: HabitDayEvaluator(habit, logsOf(habit), today)
+    fun log(habit: Habit, dateString: String): HabitLog? = logsByDay[habit.id to dateString]
 }
 
 /** Completed vs. counted days, summed over any set of habits and dates. */
@@ -123,12 +138,7 @@ object StreakCalculator {
      * Consecutive completed days ending at [asOfDate]. Skipped, unscheduled, and spare weekly days
      * are neutral, and today does not break the streak while it is still open.
      */
-    fun calculateStreak(
-        habit: Habit,
-        asOfDate: LocalDate,
-        logs: List<HabitLog>
-    ): Int {
-        val days = HabitDayEvaluator(habit, logs)
+    fun calculateStreak(days: HabitDayEvaluator, asOfDate: LocalDate): Int {
         var cursor = minOf(asOfDate, days.today)
         var streak = 0
         var visited = 0
@@ -149,12 +159,7 @@ object StreakCalculator {
      * Exponentially weighted habit strength (0..100%) over the last 30 scheduled days,
      * inspired by Loop Habit Tracker's consistency model.
      */
-    fun calculateStrength(
-        habit: Habit,
-        asOfDate: LocalDate,
-        logs: List<HabitLog>
-    ): Int {
-        val days = HabitDayEvaluator(habit, logs)
+    fun calculateStrength(days: HabitDayEvaluator, asOfDate: LocalDate): Int {
         val samples = mutableListOf<Double>()
         var cursor = minOf(asOfDate, days.today)
         var visited = 0
@@ -182,12 +187,7 @@ object StreakCalculator {
         return (normalized * 100.0).roundToInt().coerceIn(0, 100)
     }
 
-    fun calculateBestStreak(
-        habit: Habit,
-        asOfDate: LocalDate,
-        logs: List<HabitLog>
-    ): Int {
-        val days = HabitDayEvaluator(habit, logs)
+    fun calculateBestStreak(days: HabitDayEvaluator, asOfDate: LocalDate): Int {
         val end = minOf(asOfDate, days.today)
         var cursor = maxOf(days.trackingStart, end.minusDays(MAX_DAYS.toLong()))
         var best = 0
@@ -207,19 +207,13 @@ object StreakCalculator {
         return best
     }
 
-    fun computeMilestones(
-        habits: List<Habit>,
-        allLogs: List<HabitLog>,
-        asOfDate: LocalDate = LocalDate.now()
-    ): List<HabitMilestone> {
-        val logsByHabit = allLogs.groupBy { it.habitId }
-        val totalCheckIns = allLogs.count { it.isCompleted } + habits.count { it.habitType == HabitType.QUIT }
-        val maxBestStreak = habits.maxOfOrNull { h ->
-            calculateBestStreak(h, asOfDate, logsByHabit[h.id].orEmpty())
-        } ?: 0
-        val maxStrength = habits.maxOfOrNull { h ->
-            calculateStrength(h, asOfDate, logsByHabit[h.id].orEmpty())
-        } ?: 0
+    fun calculateStreak(habit: Habit, asOfDate: LocalDate, logs: List<HabitLog>): Int =
+        calculateStreak(HabitDayEvaluator(habit, logs), asOfDate)
+
+    fun computeMilestones(history: HabitHistory): List<HabitMilestone> {
+        val totalCheckIns = history.logs.count { it.isCompleted } + history.habits.count { it.habitType == HabitType.QUIT }
+        val maxBestStreak = history.days.maxOfOrNull { calculateBestStreak(it, history.today) } ?: 0
+        val maxStrength = history.days.maxOfOrNull { calculateStrength(it, history.today) } ?: 0
 
         return listOf(
             HabitMilestone("first_spark", "First Spark", "Complete your 1st habit", totalCheckIns >= 1),

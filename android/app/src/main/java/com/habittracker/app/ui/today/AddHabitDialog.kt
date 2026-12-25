@@ -8,12 +8,12 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,49 +22,40 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddAlarm
-import androidx.compose.material.icons.filled.AddCircle
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.NotificationsNone
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.WaterDrop
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DateRange
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,15 +65,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.habittracker.app.data.Habit
 import com.habittracker.app.data.HabitPreset
@@ -90,18 +83,37 @@ import com.habittracker.app.data.HabitPresetCategory
 import com.habittracker.app.data.HabitPresets
 import com.habittracker.app.data.HabitType
 import com.habittracker.app.data.ReminderSlot
+import com.habittracker.app.domain.HabitColor
+import com.habittracker.app.domain.HabitIconCode
+import com.habittracker.app.domain.color
+import com.habittracker.app.theme.AppType
 import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
-import com.habittracker.app.theme.CobaltLabel
 import com.habittracker.app.theme.Hairline
 import com.habittracker.app.theme.MutedText
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
 import com.habittracker.app.theme.SecondaryText
+import com.habittracker.app.ui.components.AppCard
+import com.habittracker.app.ui.components.AppDialog
+import com.habittracker.app.ui.components.AppIconButton
+import com.habittracker.app.ui.components.AppTextField
+import com.habittracker.app.ui.components.ControlShape
+import com.habittracker.app.ui.components.FullScreenDialog
+import com.habittracker.app.ui.components.FullScreenPage
 import com.habittracker.app.ui.components.HabitIconResolver
-import com.habittracker.app.ui.components.WheelTimePicker
+import com.habittracker.app.ui.components.HabitIconTile
+import com.habittracker.app.ui.components.PrimaryButton
+import com.habittracker.app.ui.components.QuietButton
+import com.habittracker.app.ui.components.ScreenPadding
+import com.habittracker.app.ui.components.SectionTitle
+import com.habittracker.app.ui.components.SegmentedControl
+import com.habittracker.app.ui.components.TimePickerDialog
+import com.habittracker.app.ui.components.formatTime
 import java.time.LocalDate
 import java.util.UUID
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
 
 private data class EditableReminderSlot(
     val id: String = UUID.randomUUID().toString(),
@@ -122,8 +134,9 @@ fun AddHabitDialog(
     onSave: (Habit) -> Unit
 ) {
     val context = LocalContext.current
-    val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
     val formScrollState = rememberScrollState()
+    val focusManager = LocalFocusManager.current
+    var openRow by remember { mutableStateOf<String?>(null) }
     val defaultHabitType = remember(context) {
         HabitType.fromString(
             context.getSharedPreferences("habit_tracker_prefs", android.content.Context.MODE_PRIVATE)
@@ -137,7 +150,9 @@ fun AddHabitDialog(
     // Form state
     var title by remember(existingHabit) { mutableStateOf(existingHabit?.title ?: "") }
     var description by remember(existingHabit) { mutableStateOf(existingHabit?.description ?: "") }
-    var customIcon by remember(existingHabit) { mutableStateOf(existingHabit?.customIcon ?: "") }
+    var customIcon by remember(existingHabit) { mutableStateOf(HabitIconCode.icon(existingHabit?.customIcon.orEmpty())) }
+    // Null until the user picks one; the habit then takes the colour that suits its icon or name
+    var pickedColor by remember(existingHabit) { mutableStateOf(HabitIconCode.color(existingHabit?.customIcon.orEmpty())) }
     var showIconPicker by remember { mutableStateOf(false) }
 
     var groupName by remember(existingHabit) {
@@ -156,6 +171,8 @@ fun AddHabitDialog(
     var customTagInput by remember { mutableStateOf("") }
 
     var habitType by remember(existingHabit) { mutableStateOf(existingHabit?.habitType ?: defaultHabitType) }
+
+    val previewHabit = Habit(title = title, customIcon = HabitIconCode.combine(customIcon, pickedColor), type = habitType.value)
 
     var goalPeriodType by remember(existingHabit) { mutableStateOf(existingHabit?.goalPeriodType ?: "day") }
     var goalPeriodDaysText by remember(existingHabit) {
@@ -194,7 +211,8 @@ fun AddHabitDialog(
         mutableStateOf(existingHabit?.getReminderSlots()?.isNotEmpty() == true)
     }
     var editableSlots by remember(existingHabit) { mutableStateOf(initialSlots) }
-    var selectedSlotId by remember(existingHabit) { mutableStateOf(initialSlots.first().id) }
+    // The reminder whose time is being picked, as a slot that may not be in the list yet
+    var slotBeingSet by remember(existingHabit) { mutableStateOf<EditableReminderSlot?>(null) }
     var reminderRingtoneUri by remember(existingHabit) { mutableStateOf(existingHabit?.reminderRingtoneUri ?: "") }
     var reminderRingtoneName by remember(existingHabit) {
         mutableStateOf(existingHabit?.reminderRingtoneName?.ifBlank { "Default" } ?: "Default")
@@ -211,10 +229,6 @@ fun AddHabitDialog(
         val t = existingHabit?.termDays ?: 0
         mutableStateOf(t > 0 && t !in listOf(21, 30, 90))
     }
-
-    val activeSlot = editableSlots.firstOrNull { it.id == selectedSlotId }
-        ?: editableSlots.firstOrNull()
-        ?: EditableReminderSlot(hour = 9, minute = 0)
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -247,6 +261,7 @@ fun AddHabitDialog(
         title = preset.title
         description = preset.description
         customIcon = preset.customIcon
+        pickedColor = null
         groupName = preset.groupName
         if (!customGroupList.contains(preset.groupName)) {
             customGroupList = customGroupList + preset.groupName
@@ -265,6 +280,7 @@ fun AddHabitDialog(
         title = ""
         description = ""
         customIcon = ""
+        pickedColor = null
         groupName = "General"
         selectedTags = emptySet()
         habitType = defaultHabitType
@@ -283,464 +299,478 @@ fun AddHabitDialog(
         showCustomForm = true
     }
 
-    LaunchedEffect(hasReminder) {
-        if (hasReminder && showCustomForm) {
-            formScrollState.animateScrollTo(minOf(formScrollState.maxValue, formScrollState.value + 280))
+    fun saveHabit() {
+        if (title.isBlank()) return
+        val finalSlots = if (hasReminder) {
+            editableSlots.map { it.toReminderSlot() }.distinct().sorted()
+        } else {
+            emptyList()
         }
+        val resolvedGoalDays = when (goalPeriodType) {
+            "day" -> 1
+            "week" -> 7
+            "month" -> 30
+            else -> maxOf(1, goalPeriodDaysText.toIntOrNull() ?: 1)
+        }
+        val resolvedTermDays = if (useCustomTerm) {
+            maxOf(1, customTermDaysText.toIntOrNull() ?: 30)
+        } else {
+            termDays
+        }
+        val today = LocalDate.now()
+        // Keep an existing habit's (possibly open) start date so its history still counts
+        val startStr = existingHabit?.startDateString ?: today.toString()
+        val endStr = when {
+            resolvedTermDays <= 0 -> ""
+            existingHabit != null &&
+                existingHabit.termDays == resolvedTermDays &&
+                existingHabit.endDateString.isNotBlank() -> existingHabit.endDateString
+            else -> {
+                val length = resolvedTermDays.toLong() - 1
+                val fromStart = runCatching { LocalDate.parse(startStr) }.getOrDefault(today).plusDays(length)
+                // A new term that would already be over runs from today instead
+                (if (fromStart.isBefore(today)) today.plusDays(length) else fromStart).toString()
+            }
+        }
+
+        val resultHabit = (existingHabit ?: Habit(title = title.trim())).copy(
+            title = title.trim(),
+            description = description.trim(),
+            customIcon = HabitIconCode.combine(customIcon, pickedColor),
+            groupName = groupName.trim().ifBlank { "General" },
+            tags = selectedTags.toList().sorted().joinToString(","),
+            type = habitType.value,
+            goalPeriodType = goalPeriodType,
+            goalPeriodDays = resolvedGoalDays,
+            targetValue = maxOf(1, targetValue),
+            unit = unit.trim().ifBlank { "times" },
+            taskDaysMode = taskDaysMode,
+            scheduleDays = if (taskDaysMode == "weekdays") selectedDays.toList().sorted().joinToString(",") else "",
+            taskFrequencyCount = maxOf(1, taskFrequencyCount),
+            monthDays = if (taskDaysMode == "month_days") selectedMonthDays.toList().sorted().joinToString(",") else "",
+            timeRange = timeRange,
+            reminderHour = finalSlots.firstOrNull()?.hour,
+            reminderMinute = finalSlots.firstOrNull()?.minute,
+            reminderTimes = Habit.serializeReminderSlots(finalSlots),
+            reminderRingtoneUri = reminderRingtoneUri,
+            reminderRingtoneName = reminderRingtoneName,
+            memoAfterCompletion = memoAfterCompletion,
+            chartType = chartType,
+            termDays = resolvedTermDays,
+            startDateString = startStr,
+            endDateString = endStr
+        )
+        onSave(resultHabit)
     }
 
-    val dayNames = listOf("S", "M", "T", "W", "T", "F", "S")
-    val commonUnits = listOf("times", "glasses", "min", "hr", "pages", "kcal", "km", "steps", "kg", "cups")
+    fun toggleRow(row: String) {
+        focusManager.clearFocus()
+        openRow = if (openRow == row) null else row
+    }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .heightIn(max = 680.dp),
-            shape = RoundedCornerShape(18.dp),
-            color = PageGround
-        ) {
-            if (!showCustomForm) {
-                // PRESET HABIT BROWSER
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 18.dp)
+    val showPresets = !showCustomForm
+    val goBack = { if (existingHabit == null && showCustomForm) showCustomForm = false else onDismiss() }
+
+    FullScreenDialog(onBack = goBack) {
+        Box(Modifier.fillMaxSize().background(PageGround)) {
+            Column(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Add New Habit",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = PrimaryText
-                        )
-                        TextButton(onClick = onDismiss) {
-                            Text("Close", color = MutedText)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // Category Tabs Line: Popular, Health, Sports, Lifestyle, Time, Quit
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        HabitPresetCategory.entries.forEach { category ->
-                            val isSelected = selectedPresetCategory == category
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(if (isSelected) CobaltBlue else CardSurface)
-                                    .border(1.dp, if (isSelected) CobaltBlue else Hairline, CircleShape)
-                                    .clickable { selectedPresetCategory = category }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    text = category.label,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (isSelected) CobaltLabel else PrimaryText
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Preset Habits List
-                    val presets = remember(selectedPresetCategory) {
-                        HabitPresets.forCategory(selectedPresetCategory)
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        presets.forEach { preset ->
-                            val presetEmoji = HabitIconResolver.customEmoji(preset.customIcon)
-                            val presetIcon = HabitIconResolver.iconForCustomString(preset.customIcon)
-                                ?: Icons.Default.AddCircle
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(CardSurface)
-                                    .border(1.dp, Hairline, RoundedCornerShape(12.dp))
-                                    .clickable { applyPreset(preset) }
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(PageGround),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (presetEmoji != null) {
-                                        Text(presetEmoji, fontSize = 19.sp)
-                                    } else {
-                                        Icon(
-                                            imageVector = presetIcon,
-                                            contentDescription = null,
-                                            tint = CobaltBlue,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = preset.title,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = PrimaryText
-                                    )
-                                    Text(
-                                        text = "${preset.targetValue} ${preset.unit} · ${preset.type.displayName}",
-                                        fontSize = 12.sp,
-                                        color = SecondaryText
-                                    )
-                                }
-
-                                Icon(
-                                    imageVector = Icons.Default.ChevronRight,
-                                    contentDescription = null,
-                                    tint = MutedText,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Custom Habit Button at Bottom
-                    Button(
-                        onClick = { resetToBlankCustom() },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
-                        shape = CircleShape
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            tint = CobaltLabel,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Custom Habit",
-                            color = CobaltLabel,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
-                    }
+                    val leavesForm = showPresets || existingHabit != null
+                    AppIconButton(
+                        icon = if (leavesForm) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
+                        label = if (leavesForm) "Close" else "Back to ideas",
+                        onClick = goBack
+                    )
+                    Text(
+                        text = if (existingHabit == null) "New habit" else "Edit habit",
+                        style = AppType.Heading,
+                        color = PrimaryText,
+                        modifier = Modifier.padding(start = 4.dp).semantics { heading() }
+                    )
                 }
-            } else {
-                // FULL CUSTOM HABIT FORM
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (existingHabit == null) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(CardSurface)
-                                        .clickable { showCustomForm = false },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                        contentDescription = "Back to presets",
-                                        tint = PrimaryText,
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = if (existingHabit == null) "Custom Habit" else "Edit Habit",
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = PrimaryText
-                            )
-                        }
-                        TextButton(onClick = onDismiss) {
-                            Text("Cancel", color = MutedText)
-                        }
-                    }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-
+                if (showPresets) {
+                    PresetBrowser(
+                        category = selectedPresetCategory,
+                        onCategoryChange = { selectedPresetCategory = it },
+                        onCreateOwn = { resetToBlankCustom() },
+                        onPick = { applyPreset(it) },
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
                     Column(
                         modifier = Modifier
+                            .weight(1f)
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .verticalScroll(formScrollState),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .verticalScroll(formScrollState)
+                            .padding(horizontal = ScreenPadding, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        // Module 1: Left Customizable Icon/Emoji + Name & Description (optional)
-                        FormSectionCard {
+                        // Name and icon
+                        FormPanel {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
-                                val emojiStr = HabitIconResolver.customEmoji(customIcon)
-                                val previewHabit = Habit(title = title.ifBlank { "Habit" }, customIcon = customIcon, type = habitType.value)
-                                Box(
-                                    modifier = Modifier
-                                        .padding(top = 6.dp)
-                                        .size(54.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(CobaltBlue.copy(alpha = 0.12f))
-                                        .border(1.dp, CobaltBlue.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                                        .clickable { showIconPicker = true },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (emojiStr != null) {
-                                        Text(emojiStr, fontSize = 26.sp)
-                                    } else {
-                                        Icon(
-                                            imageVector = HabitIconResolver.iconFor(previewHabit),
-                                            contentDescription = "Choose Icon or Emoji",
-                                            tint = CobaltBlue,
-                                            modifier = Modifier.size(26.dp)
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .size(18.dp)
-                                            .clip(CircleShape)
-                                            .background(CobaltBlue),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Edit,
-                                            contentDescription = null,
-                                            tint = CobaltLabel,
-                                            modifier = Modifier.size(10.dp)
-                                        )
-                                    }
-                                }
-
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedTextField(
+                                EditableIcon(previewHabit, onClick = { showIconPicker = true })
+                                Column(modifier = Modifier.weight(1f)) {
+                                    PanelTextField(
                                         value = title,
                                         onValueChange = { title = it },
-                                        label = { Text("Habit Name") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedBorderColor = CobaltBlue,
-                                            unfocusedBorderColor = Hairline
-                                        )
+                                        placeholder = "Habit name",
+                                        textStyle = AppType.Heading,
+                                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                                        modifier = Modifier.fillMaxWidth()
                                     )
-                                    OutlinedTextField(
+                                    HorizontalDivider(thickness = 1.dp, color = Hairline)
+                                    PanelTextField(
                                         value = description,
                                         onValueChange = { description = it },
-                                        label = { Text("Description (optional)") },
-                                        maxLines = 2,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedBorderColor = CobaltBlue,
-                                            unfocusedBorderColor = Hairline
-                                        )
+                                        placeholder = "Description (optional)",
+                                        singleLine = false,
+                                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
                             }
+                            FormDivider(0.dp)
+                            ColorRow(selected = previewHabit.color, onSelect = { pickedColor = it })
                         }
 
-                        // Module 2: Group System & Habit Tags (Pro)
-                        FormSectionCard(title = "Group") {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                        // Build or quit
+                        SegmentedControl(
+                            options = HabitType.entries,
+                            selected = habitType,
+                            label = { if (it == HabitType.BUILD) "Build a habit" else "Quit a habit" },
+                            onSelect = { habitType = it }
+                        )
+
+                        AmountControl(
+                            title = if (habitType == HabitType.QUIT) "Limit" else "Goal",
+                            amount = targetValue,
+                            unit = unit,
+                            periodLabel = when (goalPeriodType) {
+                                "week" -> "a week"
+                                "month" -> "a month"
+                                "custom" -> "every ${goalPeriodDaysText.ifBlank { "1" }} days"
+                                else -> "a day"
+                            },
+                            onAmountChange = { targetValue = it },
+                            onUnitChange = { newUnit, newAmount ->
+                                unit = newUnit
+                                targetValue = newAmount
+                            }
+                        )
+
+                        // When
+                        FormPanel {
+                            ExpandingRow(
+                                icon = Icons.Rounded.Repeat,
+                                tint = HabitColor.BLUE.color,
+                                label = "Repeat",
+                                value = repeatSummary(taskDaysMode, selectedDays, taskFrequencyCount, selectedMonthDays),
+                                expanded = openRow == "repeat",
+                                onToggle = { toggleRow("repeat") }
                             ) {
-                                customGroupList.forEach { grp ->
-                                    val isSel = groupName == grp
-                                    SelectPill(
-                                        label = grp,
-                                        selected = isSel,
-                                        onClick = { groupName = grp }
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(PageGround)
-                                        .border(1.dp, CobaltBlue.copy(alpha = 0.4f), CircleShape)
-                                        .clickable {
-                                            newGroupInput = ""
-                                            showNewGroupDialog = true
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                FlowRow(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Default.Folder, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(13.dp))
-                                    Text("+ Group", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = CobaltBlue)
+                                    listOf(
+                                        "everyday" to "Every day",
+                                        "weekdays" to "Certain days",
+                                        "times_per_week" to "Times a week",
+                                        "month_days" to "Days of the month"
+                                    ).forEach { (key, label) ->
+                                        FormChip(label, selected = taskDaysMode == key, onClick = {
+                                            taskDaysMode = key
+                                            if (key == "weekdays" && selectedDays.isEmpty()) selectedDays = setOf(1, 2, 3, 4, 5)
+                                        })
+                                    }
                                 }
-                            }
-                        }
-
-                        FormSectionCard(title = if (isSubscribed) "Habit Tags" else "Habit Tags · PRO") {
-                            val presetTags = listOf("Essential", "Focus", "Energy", "Wellness", "Career")
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                (presetTags + selectedTags).distinct().forEach { tag ->
-                                    val isSel = selectedTags.contains(tag)
-                                    SelectPill(
-                                        label = "#$tag",
-                                        selected = isSel,
-                                        onClick = {
-                                            if (!isSubscribed) {
-                                                onOpenPaywall()
-                                            } else {
-                                                selectedTags = if (isSel) selectedTags - tag else selectedTags + tag
+                                when (taskDaysMode) {
+                                    "weekdays" -> Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                                    ) {
+                                        weekOrder.forEach { day ->
+                                            DayToggle(
+                                                label = shortDayNames[day].take(1),
+                                                description = shortDayNames[day],
+                                                selected = day in selectedDays,
+                                                modifier = Modifier.weight(1f).padding(horizontal = 1.dp)
+                                            ) {
+                                                val next = if (day in selectedDays) selectedDays - day else selectedDays + day
+                                                if (next.isNotEmpty()) selectedDays = next
                                             }
                                         }
-                                    )
+                                    }
+                                    "times_per_week" -> Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                                    ) {
+                                        (1..7).forEach { count ->
+                                            DayToggle(
+                                                label = "$count×",
+                                                description = "$count times a week",
+                                                selected = taskFrequencyCount == count,
+                                                modifier = Modifier.weight(1f).padding(horizontal = 1.dp)
+                                            ) { taskFrequencyCount = count }
+                                        }
+                                    }
+                                    "month_days" -> Column(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                                    ) {
+                                        (1..31).chunked(7).forEach { week ->
+                                            Row(modifier = Modifier.fillMaxWidth()) {
+                                                week.forEach { day ->
+                                                    DayToggle(
+                                                        label = "$day",
+                                                        description = "Day $day",
+                                                        selected = day in selectedMonthDays,
+                                                        modifier = Modifier.weight(1f).padding(1.dp)
+                                                    ) {
+                                                        val next = if (day in selectedMonthDays) selectedMonthDays - day else selectedMonthDays + day
+                                                        if (next.isNotEmpty()) selectedMonthDays = next
+                                                    }
+                                                }
+                                                if (week.size < 7) Spacer(Modifier.weight((7 - week.size).toFloat()))
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                            if (isSubscribed) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                            FormDivider()
+                            ExpandingRow(
+                                icon = Icons.Rounded.WbSunny,
+                                tint = HabitColor.AMBER.color,
+                                label = "Time of day",
+                                value = timeRange.ifBlank { "anytime" }.replaceFirstChar { it.uppercase() },
+                                expanded = openRow == "time",
+                                onToggle = { toggleRow("time") }
+                            ) {
+                                ChipStrip {
+                                    listOf("anytime", "morning", "afternoon", "evening").forEach { key ->
+                                        FormChip(key.replaceFirstChar { it.uppercase() }, selected = timeRange == key, onClick = { timeRange = key })
+                                    }
+                                }
+                            }
+                            FormDivider()
+                            SwitchRow(
+                                icon = Icons.Rounded.Notifications,
+                                tint = HabitColor.CORAL.color,
+                                label = "Reminder",
+                                checked = hasReminder,
+                                onCheckedChange = { enabled ->
+                                    focusManager.clearFocus()
+                                    hasReminder = enabled
+                                    if (enabled) {
+                                        if (editableSlots.isEmpty()) editableSlots = listOf(EditableReminderSlot(hour = 9, minute = 0))
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            val granted = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.POST_NOTIFICATIONS
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (!granted) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    }
+                                }
+                            )
+                            Reveal(visible = hasReminder) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                                    if (permissionDeniedHint) {
+                                        Text(
+                                            text = "Notifications are off for HabitTracker. Tap to turn them on.",
+                                            style = AppType.Label,
+                                            color = CobaltBlue,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    context.startActivity(
+                                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                                    )
+                                                }
+                                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                        )
+                                    }
+                                    editableSlots.forEach { slot ->
+                                        key(slot.id) {
+                                            ReminderTimeRow(
+                                                label = formatTime(context, slot.hour, slot.minute),
+                                                canRemove = editableSlots.size > 1,
+                                                onClick = { slotBeingSet = slot },
+                                                onRemove = { editableSlots = editableSlots.filterNot { it.id == slot.id } }
+                                            )
+                                        }
+                                    }
+                                    ChipStrip {
+                                        FormChip("Add a time", selected = false, onClick = {
+                                            val last = editableSlots.lastOrNull()
+                                            var nextHour = ((last?.hour ?: 6) + 3) % 24
+                                            val nextMinute = last?.minute ?: 0
+                                            var tries = 0
+                                            while (editableSlots.any { it.hour == nextHour && it.minute == nextMinute } && tries < 24) {
+                                                nextHour = (nextHour + 1) % 24
+                                                tries++
+                                            }
+                                            slotBeingSet = EditableReminderSlot(hour = nextHour, minute = nextMinute)
+                                        })
+                                        FormChip("5 times a day", selected = false, onClick = {
+                                            editableSlots = listOf(8, 11, 14, 17, 20).map { EditableReminderSlot(hour = it, minute = 0) }
+                                        })
+                                    }
+                                    Text(
+                                        "Sound",
+                                        style = AppType.LabelStrong,
+                                        color = SecondaryText,
+                                        modifier = Modifier.padding(start = 16.dp, top = 8.dp)
+                                    )
+                                    ChipStrip {
+                                        listOf(
+                                            Triple("Default", "", "Default"),
+                                            Triple("Alarm", "alarm", "Alarm Sound"),
+                                            Triple("Silent", "silent", "Silent")
+                                        ).forEach { (label, uri, name) ->
+                                            FormChip(label, selected = reminderRingtoneUri == uri, onClick = {
+                                                reminderRingtoneUri = uri
+                                                reminderRingtoneName = name
+                                            })
+                                        }
+                                        val isCustom = reminderRingtoneUri !in listOf("", "alarm", "silent")
+                                        FormChip(if (isCustom) reminderRingtoneName else "Choose…", selected = isCustom, onClick = {
+                                            val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                                putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALL)
+                                                putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Reminder sound")
+                                                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                                                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                                if (reminderRingtoneUri.startsWith("content://")) {
+                                                    putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(reminderRingtoneUri))
+                                                }
+                                            }
+                                            ringtonePickerLauncher.launch(intent)
+                                        })
+                                    }
+                                }
+                            }
+                        }
+
+                        // Everything optional
+                        FormPanel {
+                            ExpandingRow(
+                                icon = Icons.Rounded.Folder,
+                                tint = HabitColor.SKY.color,
+                                label = "Group",
+                                value = groupName,
+                                expanded = openRow == "group",
+                                onToggle = { toggleRow("group") }
+                            ) {
+                                FlowRow(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    OutlinedTextField(
+                                    customGroupList.forEach { group ->
+                                        FormChip(group, selected = groupName == group, onClick = { groupName = group })
+                                    }
+                                    FormChip("New group…", selected = false, onClick = {
+                                        newGroupInput = ""
+                                        showNewGroupDialog = true
+                                    })
+                                }
+                            }
+                            FormDivider()
+                            ExpandingRow(
+                                icon = Icons.AutoMirrored.Rounded.Label,
+                                tint = HabitColor.VIOLET.color,
+                                label = "Tags",
+                                value = when {
+                                    !isSubscribed && selectedTags.isEmpty() -> "Pro"
+                                    selectedTags.isEmpty() -> "None"
+                                    else -> selectedTags.sorted().joinToString(", ")
+                                },
+                                expanded = openRow == "tags",
+                                onToggle = { if (isSubscribed) toggleRow("tags") else onOpenPaywall() }
+                            ) {
+                                FlowRow(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    (listOf("Essential", "Focus", "Energy", "Wellness", "Career") + selectedTags).distinct().forEach { tag ->
+                                        FormChip(tag, selected = tag in selectedTags, onClick = {
+                                            selectedTags = if (tag in selectedTags) selectedTags - tag else selectedTags + tag
+                                        })
+                                    }
+                                }
+                                val addTag = {
+                                    val tag = customTagInput.trim().removePrefix("#").replace(",", " ").trim()
+                                    if (tag.isNotEmpty()) selectedTags = selectedTags + tag
+                                    customTagInput = ""
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    InlineField(
                                         value = customTagInput,
                                         onValueChange = { customTagInput = it },
-                                        label = { Text("Add custom tag") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(8.dp)
+                                        placeholder = "New tag",
+                                        modifier = Modifier.weight(1f)
                                     )
-                                    Button(
-                                        onClick = {
-                                            val t = customTagInput.trim().removePrefix("#")
-                                            if (t.isNotEmpty()) {
-                                                selectedTags = selectedTags + t
-                                                customTagInput = ""
-                                            }
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
-                                        shape = CircleShape,
-                                        enabled = customTagInput.isNotBlank()
-                                    ) {
-                                        Text("Add", color = CobaltLabel, fontSize = 12.sp)
-                                    }
-                                }
-                            } else {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Upgrade to Pro to tag and organize habits.",
-                                    fontSize = 11.sp,
-                                    color = MutedText,
-                                    modifier = Modifier.clickable { onOpenPaywall() }
-                                )
-                            }
-                        }
-
-                        // Module 3: Habit Type (Build or Quit)
-                        FormSectionCard(title = "Habit Type") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(CircleShape)
-                                    .background(PageGround)
-                                    .padding(4.dp)
-                            ) {
-                                HabitType.entries.forEach { type ->
-                                    val isSelected = habitType == type
-                                    val icon = if (type == HabitType.BUILD) Icons.Default.AddCircle else Icons.Default.Block
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(CircleShape)
-                                            .background(if (isSelected) CobaltBlue else Color.Transparent)
-                                            .clickable { habitType = type }
-                                            .padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = null,
-                                                tint = if (isSelected) CobaltLabel else PrimaryText,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = type.displayName,
-                                                color = if (isSelected) CobaltLabel else PrimaryText,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                        }
-                                    }
+                                    QuietButton("Add", onClick = addTag, enabled = customTagInput.isNotBlank(), fillWidth = false)
                                 }
                             }
-                        }
-
-                        // Module 4: Goal Period (Day, Week, Month, Custom)
-                        FormSectionCard(title = "Goal Period") {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            FormDivider()
+                            ExpandingRow(
+                                icon = Icons.Rounded.Flag,
+                                tint = HabitColor.GREEN.color,
+                                label = "Ends",
+                                value = when {
+                                    useCustomTerm -> "After ${customTermDaysText.ifBlank { "…" }} days"
+                                    termDays > 0 -> "After $termDays days"
+                                    else -> "Never"
+                                },
+                                expanded = openRow == "ends",
+                                onToggle = { toggleRow("ends") }
                             ) {
-                                listOf(
-                                    "day" to "Day Long",
-                                    "week" to "Week Long",
-                                    "month" to "Month Long",
-                                    "custom" to "Custom"
-                                ).forEach { (key, label) ->
-                                    SelectPill(
-                                        label = label,
-                                        selected = goalPeriodType == key,
-                                        onClick = {
+                                ChipStrip {
+                                    listOf(0 to "Never", 21 to "21 days", 30 to "30 days", 90 to "90 days").forEach { (days, label) ->
+                                        FormChip(label, selected = !useCustomTerm && termDays == days, onClick = {
+                                            useCustomTerm = false
+                                            termDays = days
+                                        })
+                                    }
+                                    FormChip("Other", selected = useCustomTerm, onClick = { useCustomTerm = true })
+                                }
+                                if (useCustomTerm) {
+                                    InlineField(
+                                        value = customTermDaysText,
+                                        onValueChange = { v -> customTermDaysText = v.filter { it.isDigit() }.take(4) },
+                                        placeholder = "Number of days",
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                                    )
+                                }
+                            }
+                            FormDivider()
+                            ExpandingRow(
+                                icon = Icons.Rounded.DateRange,
+                                tint = HabitColor.TEAL.color,
+                                label = "Goal period",
+                                value = when (goalPeriodType) {
+                                    "week" -> "Week"
+                                    "month" -> "Month"
+                                    "custom" -> "${goalPeriodDaysText.ifBlank { "…" }} days"
+                                    else -> "Day"
+                                },
+                                expanded = openRow == "period",
+                                onToggle = { toggleRow("period") }
+                            ) {
+                                ChipStrip {
+                                    listOf("day" to "Day", "week" to "Week", "month" to "Month", "custom" to "Other").forEach { (key, label) ->
+                                        FormChip(label, selected = goalPeriodType == key, onClick = {
                                             goalPeriodType = key
                                             goalPeriodDaysText = when (key) {
                                                 "day" -> "1"
@@ -748,704 +778,65 @@ fun AddHabitDialog(
                                                 "month" -> "30"
                                                 else -> goalPeriodDaysText.ifBlank { "14" }
                                             }
-                                        }
+                                        })
+                                    }
+                                }
+                                if (goalPeriodType == "custom") {
+                                    InlineField(
+                                        value = goalPeriodDaysText,
+                                        onValueChange = { v -> goalPeriodDaysText = v.filter { it.isDigit() }.take(4) },
+                                        placeholder = "Number of days",
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                                     )
                                 }
                             }
-                            if (goalPeriodType == "custom") {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                OutlinedTextField(
-                                    value = goalPeriodDaysText,
-                                    onValueChange = { v -> goalPeriodDaysText = v.filter { it.isDigit() }.take(4) },
-                                    label = { Text("Custom Period (Days)") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(8.dp)
-                                )
-                            }
-                        }
-
-                        // Module 5: Allowable Value & Units
-                        FormSectionCard(title = "Allowable Value & Units") {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Target Value", fontSize = 13.sp, color = SecondaryText)
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CircleIconStepButton(
-                                        icon = Icons.Default.Remove,
-                                        onClick = { if (targetValue > 1) targetValue-- }
-                                    )
-                                    Text(
-                                        text = targetValue.toString(),
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = PrimaryText,
-                                        modifier = Modifier.width(44.dp),
-                                        textAlign = TextAlign.Center
-                                    )
-                                    CircleIconStepButton(
-                                        icon = Icons.Default.Add,
-                                        onClick = { targetValue++ }
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                commonUnits.forEach { u ->
-                                    SelectPill(
-                                        label = u,
-                                        selected = unit.equals(u, ignoreCase = true),
-                                        onClick = { unit = u }
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = unit,
-                                onValueChange = { unit = it },
-                                label = { Text("Unit") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(8.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = CobaltBlue,
-                                    unfocusedBorderColor = Hairline
-                                )
+                            FormDivider()
+                            SwitchRow(
+                                icon = Icons.Rounded.EditNote,
+                                tint = HabitColor.PINK.color,
+                                label = "Ask for a note",
+                                hint = "After each check-in",
+                                checked = memoAfterCompletion,
+                                onCheckedChange = { memoAfterCompletion = it }
                             )
                         }
-
-                        // Module 6: Task Days (Everyday first, then weekdays, times/week, month day numbers)
-                        FormSectionCard(title = "Task Days") {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(
-                                    "everyday" to "Everyday",
-                                    "weekdays" to "Days of Week",
-                                    "times_per_week" to "Times / Week",
-                                    "month_days" to "Month Days"
-                                ).forEach { (key, label) ->
-                                    SelectPill(
-                                        label = label,
-                                        selected = taskDaysMode == key,
-                                        onClick = { taskDaysMode = key }
-                                    )
-                                }
-                            }
-
-                            when (taskDaysMode) {
-                                "weekdays" -> {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        dayNames.forEachIndexed { index, name ->
-                                            val isSel = selectedDays.contains(index)
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (isSel) CobaltBlue else PageGround)
-                                                    .border(1.dp, if (isSel) CobaltBlue else Hairline, CircleShape)
-                                                    .clickable {
-                                                        selectedDays = if (isSel) selectedDays - index else selectedDays + index
-                                                    },
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = name,
-                                                    fontSize = 12.sp,
-                                                    color = if (isSel) CobaltLabel else PrimaryText
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                "times_per_week" -> {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("Days per week", fontSize = 13.sp, color = SecondaryText)
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            CircleIconStepButton(
-                                                icon = Icons.Default.Remove,
-                                                onClick = { if (taskFrequencyCount > 1) taskFrequencyCount-- }
-                                            )
-                                            Text(
-                                                text = "${taskFrequencyCount}× / wk",
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = PrimaryText
-                                            )
-                                            CircleIconStepButton(
-                                                icon = Icons.Default.Add,
-                                                onClick = { if (taskFrequencyCount < 7) taskFrequencyCount++ }
-                                            )
-                                        }
-                                    }
-                                }
-                                "month_days" -> {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Text("Select day numbers of the month:", fontSize = 12.sp, color = MutedText)
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        (1..31).forEach { dayNum ->
-                                            val isSel = selectedMonthDays.contains(dayNum)
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(30.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (isSel) CobaltBlue else PageGround)
-                                                    .border(1.dp, if (isSel) CobaltBlue else Hairline, CircleShape)
-                                                    .clickable {
-                                                        selectedMonthDays = if (isSel) {
-                                                            if (selectedMonthDays.size > 1) selectedMonthDays - dayNum else selectedMonthDays
-                                                        } else {
-                                                            selectedMonthDays + dayNum
-                                                        }
-                                                    },
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = dayNum.toString(),
-                                                    fontSize = 11.sp,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    color = if (isSel) CobaltLabel else PrimaryText
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Module 7: Time Range (Anytime, Morning, Afternoon, Evening)
-                        FormSectionCard(title = "Time Range") {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(
-                                    "anytime" to "Anytime",
-                                    "morning" to "Morning",
-                                    "afternoon" to "Afternoon",
-                                    "evening" to "Evening"
-                                ).forEach { (key, label) ->
-                                    SelectPill(
-                                        label = label,
-                                        selected = timeRange == key,
-                                        onClick = { timeRange = key }
-                                    )
-                                }
-                            }
-                        }
-
-                        // Module 8: Reminders (Times + Ringtone)
-                        FormSectionCard {
-                            val toggleReminders = {
-                                val enabled = !hasReminder
-                                hasReminder = enabled
-                                if (enabled) {
-                                    if (editableSlots.isEmpty()) {
-                                        val def = EditableReminderSlot(hour = 9, minute = 0)
-                                        editableSlots = listOf(def)
-                                        selectedSlotId = def.id
-                                    }
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        val granted = ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.POST_NOTIFICATIONS
-                                        ) == PackageManager.PERMISSION_GRANTED
-                                        permissionDeniedHint = !granted
-                                        if (!granted) {
-                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                        }
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { toggleReminders() }
-                                    .padding(vertical = 2.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Notifications,
-                                        contentDescription = null,
-                                        tint = CobaltBlue,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text("Reminders", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText)
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(26.dp)
-                                        .clip(CircleShape)
-                                        .then(
-                                            if (hasReminder) {
-                                                Modifier.background(CobaltBlue)
-                                            } else {
-                                                Modifier
-                                                    .background(PageGround)
-                                                    .border(1.5.dp, Hairline, CircleShape)
-                                            }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (hasReminder) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone,
-                                        contentDescription = "Toggle Reminders",
-                                        tint = if (hasReminder) CobaltLabel else MutedText,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
-
-                            if (hasReminder) {
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                if (permissionDeniedHint) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(bottom = 8.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(PageGround)
-                                            .border(1.dp, Hairline, RoundedCornerShape(8.dp))
-                                            .clickable {
-                                                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                                }
-                                                context.startActivity(intent)
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Notifications are disabled for HabitTracker. Tap here to allow alerts in Settings.",
-                                            fontSize = 11.sp,
-                                            color = SecondaryText
-                                        )
-                                    }
-                                }
-
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "Times (${editableSlots.size})",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MutedText,
-                                        modifier = Modifier.align(Alignment.CenterVertically)
-                                    )
-
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(CobaltBlue)
-                                                .clickable {
-                                                    val last = editableSlots.lastOrNull()
-                                                    var nextHour = ((last?.hour ?: 8) + 3) % 24
-                                                    val nextMin = last?.minute ?: 0
-                                                    var tries = 0
-                                                    while (editableSlots.any { it.hour == nextHour && it.minute == nextMin } && tries < 24) {
-                                                        nextHour = (nextHour + 1) % 24
-                                                        tries++
-                                                    }
-                                                    val candidate = EditableReminderSlot(hour = nextHour, minute = nextMin)
-                                                    editableSlots = editableSlots + candidate
-                                                    selectedSlotId = candidate.id
-                                                }
-                                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(Icons.Default.AddAlarm, contentDescription = null, tint = CobaltLabel, modifier = Modifier.size(13.dp))
-                                            Text("Add Time", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = CobaltLabel)
-                                        }
-
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(PageGround)
-                                                .border(1.dp, Hairline, CircleShape)
-                                                .clickable {
-                                                    val preset = listOf(8, 11, 14, 17, 20).map {
-                                                        EditableReminderSlot(hour = it, minute = 0)
-                                                    }
-                                                    editableSlots = preset
-                                                    selectedSlotId = preset.first().id
-                                                }
-                                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(Icons.Default.WaterDrop, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(12.dp))
-                                            Text("5× Day", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = CobaltBlue)
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    editableSlots.forEach { slot ->
-                                        val isSelected = slot.id == activeSlot.id
-                                        val displayLabel = slot.toReminderSlot().formatted(is24Hour)
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(if (isSelected) CobaltBlue else PageGround)
-                                                .border(1.dp, if (isSelected) CobaltBlue else Hairline, CircleShape)
-                                                .clickable { selectedSlotId = slot.id }
-                                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Schedule,
-                                                contentDescription = null,
-                                                tint = if (isSelected) CobaltLabel else CobaltBlue,
-                                                modifier = Modifier.size(12.dp)
-                                            )
-                                            Text(
-                                                text = displayLabel,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontFamily = FontFamily.Monospace,
-                                                color = if (isSelected) CobaltLabel else PrimaryText
-                                            )
-                                            if (editableSlots.size > 1) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Close,
-                                                    contentDescription = "Remove reminder",
-                                                    tint = if (isSelected) CobaltLabel else MutedText,
-                                                    modifier = Modifier
-                                                        .size(15.dp)
-                                                        .clickable {
-                                                            val remaining = editableSlots.filterNot { it.id == slot.id }
-                                                            editableSlots = remaining
-                                                            if (selectedSlotId == slot.id) {
-                                                                selectedSlotId = remaining.firstOrNull()?.id ?: ""
-                                                            }
-                                                        }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                WheelTimePicker(
-                                    hour = activeSlot.hour,
-                                    minute = activeSlot.minute,
-                                    onTimeChanged = { newH, newM ->
-                                        editableSlots = editableSlots.map {
-                                            if (it.id == activeSlot.id) it.copy(hour = newH, minute = newM) else it
-                                        }
-                                    }
-                                )
-
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                // Ringtone selection
-                                Text("Ringtone / Sound", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = SecondaryText)
-                                Spacer(modifier = Modifier.height(6.dp))
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    SelectPill(
-                                        label = "Default",
-                                        selected = reminderRingtoneUri.isEmpty(),
-                                        onClick = {
-                                            reminderRingtoneUri = ""
-                                            reminderRingtoneName = "Default"
-                                        }
-                                    )
-                                    SelectPill(
-                                        label = "Alarm Sound",
-                                        selected = reminderRingtoneUri == "alarm",
-                                        onClick = {
-                                            reminderRingtoneUri = "alarm"
-                                            reminderRingtoneName = "Alarm Sound"
-                                        }
-                                    )
-                                    SelectPill(
-                                        label = "Silent",
-                                        selected = reminderRingtoneUri == "silent",
-                                        onClick = {
-                                            reminderRingtoneUri = "silent"
-                                            reminderRingtoneName = "Silent"
-                                        }
-                                    )
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(PageGround)
-                                            .border(1.dp, CobaltBlue.copy(alpha = 0.45f), CircleShape)
-                                            .clickable {
-                                                val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
-                                                    putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALL)
-                                                    putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Select Reminder Ringtone")
-                                                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
-                                                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-                                                    if (reminderRingtoneUri.startsWith("content://")) {
-                                                        putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(reminderRingtoneUri))
-                                                    }
-                                                }
-                                                ringtonePickerLauncher.launch(intent)
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(13.dp))
-                                        Text(
-                                            text = if (reminderRingtoneUri.startsWith("content://")) reminderRingtoneName else "Pick Ringtone",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = CobaltBlue,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Module 9: Memo After Completion & Chart Type
-                        FormSectionCard(title = "Post-Completion & Analytics") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { memoAfterCompletion = !memoAfterCompletion }
-                                    .padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Memo After Completion", fontSize = 14.sp, color = PrimaryText)
-                                    Text("Ask for a short note when checked in.", fontSize = 11.sp, color = MutedText)
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(26.dp)
-                                        .clip(CircleShape)
-                                        .then(
-                                            if (memoAfterCompletion) {
-                                                Modifier.background(CobaltBlue)
-                                            } else {
-                                                Modifier
-                                                    .background(PageGround)
-                                                    .border(1.5.dp, Hairline, CircleShape)
-                                            }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (memoAfterCompletion) {
-                                        Icon(Icons.Default.Check, contentDescription = null, tint = CobaltLabel, modifier = Modifier.size(14.dp))
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Default.BarChart, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(16.dp))
-                                Text("Chart Type", fontSize = 13.sp, color = PrimaryText, fontWeight = FontWeight.Medium)
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(
-                                    "bar" to "Bar",
-                                    "line" to "Line",
-                                    "calendar" to "Calendar",
-                                    "ring" to "Ring"
-                                ).forEach { (key, label) ->
-                                    SelectPill(
-                                        label = label,
-                                        selected = chartType == key,
-                                        onClick = { chartType = key }
-                                    )
-                                }
-                            }
-                        }
-
-                        // Module 10: Habit Term
-                        FormSectionCard(title = "Habit Term") {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(0 to "Ongoing", 21 to "21 Days", 30 to "30 Days", 90 to "90 Days").forEach { (days, label) ->
-                                    SelectPill(
-                                        label = label,
-                                        selected = !useCustomTerm && termDays == days,
-                                        onClick = {
-                                            useCustomTerm = false
-                                            termDays = days
-                                        }
-                                    )
-                                }
-                                SelectPill(
-                                    label = "Custom",
-                                    selected = useCustomTerm,
-                                    onClick = { useCustomTerm = true }
-                                )
-                            }
-                            if (useCustomTerm) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                OutlinedTextField(
-                                    value = customTermDaysText,
-                                    onValueChange = { v -> customTermDaysText = v.filter { it.isDigit() }.take(4) },
-                                    label = { Text("Term Duration (Days)") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(8.dp)
-                                )
-                            }
-                        }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Save Button at Bottom of Page
-                    Button(
-                        onClick = {
-                            if (title.isNotBlank()) {
-                                val finalSlots = if (hasReminder) {
-                                    editableSlots.map { it.toReminderSlot() }.distinct().sorted()
-                                } else {
-                                    emptyList()
-                                }
-                                val resolvedGoalDays = when (goalPeriodType) {
-                                    "day" -> 1
-                                    "week" -> 7
-                                    "month" -> 30
-                                    else -> maxOf(1, goalPeriodDaysText.toIntOrNull() ?: 1)
-                                }
-                                val resolvedTermDays = if (useCustomTerm) {
-                                    maxOf(1, customTermDaysText.toIntOrNull() ?: 30)
-                                } else {
-                                    termDays
-                                }
-                                val today = LocalDate.now()
-                                // Keep an existing habit's (possibly open) start date so its history still counts
-                                val startStr = existingHabit?.startDateString ?: today.toString()
-                                val endStr = when {
-                                    resolvedTermDays <= 0 -> ""
-                                    existingHabit != null &&
-                                        existingHabit.termDays == resolvedTermDays &&
-                                        existingHabit.endDateString.isNotBlank() -> existingHabit.endDateString
-                                    else -> {
-                                        val length = resolvedTermDays.toLong() - 1
-                                        val fromStart = runCatching { LocalDate.parse(startStr) }.getOrDefault(today).plusDays(length)
-                                        // A new term that would already be over runs from today instead
-                                        (if (fromStart.isBefore(today)) today.plusDays(length) else fromStart).toString()
-                                    }
-                                }
-
-                                val resultHabit = (existingHabit ?: Habit(title = title.trim())).copy(
-                                    title = title.trim(),
-                                    description = description.trim(),
-                                    customIcon = customIcon,
-                                    groupName = groupName.trim().ifBlank { "General" },
-                                    tags = selectedTags.toList().sorted().joinToString(","),
-                                    type = habitType.value,
-                                    goalPeriodType = goalPeriodType,
-                                    goalPeriodDays = resolvedGoalDays,
-                                    targetValue = maxOf(1, targetValue),
-                                    unit = unit.trim().ifBlank { "times" },
-                                    taskDaysMode = taskDaysMode,
-                                    scheduleDays = if (taskDaysMode == "weekdays") selectedDays.toList().sorted().joinToString(",") else "",
-                                    taskFrequencyCount = maxOf(1, taskFrequencyCount),
-                                    monthDays = if (taskDaysMode == "month_days") selectedMonthDays.toList().sorted().joinToString(",") else "",
-                                    timeRange = timeRange,
-                                    reminderHour = finalSlots.firstOrNull()?.hour,
-                                    reminderMinute = finalSlots.firstOrNull()?.minute,
-                                    reminderTimes = Habit.serializeReminderSlots(finalSlots),
-                                    reminderRingtoneUri = reminderRingtoneUri,
-                                    reminderRingtoneName = reminderRingtoneName,
-                                    memoAfterCompletion = memoAfterCompletion,
-                                    chartType = chartType,
-                                    termDays = resolvedTermDays,
-                                    startDateString = startStr,
-                                    endDateString = endStr
-                                )
-                                onSave(resultHabit)
-                            }
+                    PrimaryButton(
+                        label = when {
+                            title.isBlank() -> "Add a name to save"
+                            existingHabit == null -> "Save habit"
+                            else -> "Save changes"
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
-                        shape = CircleShape,
-                        enabled = title.isNotBlank()
-                    ) {
-                        Text(
-                            text = if (existingHabit == null) "Save Habit" else "Update Habit",
-                            color = CobaltLabel,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
-                    }
+                        onClick = { saveHabit() },
+                        enabled = title.isNotBlank(),
+                        modifier = Modifier.padding(horizontal = ScreenPadding, vertical = 12.dp)
+                    )
                 }
             }
         }
     }
 
+    slotBeingSet?.let { slot ->
+        val isNew = editableSlots.none { it.id == slot.id }
+        TimePickerDialog(
+            title = if (isNew) "Add a reminder" else "Reminder time",
+            initialHour = slot.hour,
+            initialMinute = slot.minute,
+            onConfirm = { hour, minute ->
+                val updated = slot.copy(hour = hour, minute = minute)
+                editableSlots = (editableSlots.filterNot { it.id == slot.id } + updated).sortedBy { it.hour * 60 + it.minute }
+                slotBeingSet = null
+            },
+            onDismiss = { slotBeingSet = null }
+        )
+    }
+
     if (showIconPicker) {
         HabitIconPickerDialog(
             currentCustomIcon = customIcon,
+            habit = previewHabit,
             onSelect = { chosen ->
                 customIcon = chosen
                 showIconPicker = false
@@ -1455,266 +846,256 @@ fun AddHabitDialog(
     }
 
     if (showNewGroupDialog) {
-        AlertDialog(
-            onDismissRequest = { showNewGroupDialog = false },
-            containerColor = PageGround,
-            title = { Text("New Group", fontWeight = FontWeight.SemiBold, color = PrimaryText) },
-            text = {
-                OutlinedTextField(
-                    value = newGroupInput,
-                    onValueChange = { newGroupInput = it },
-                    label = { Text("Group Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val trimmed = newGroupInput.trim()
-                        if (trimmed.isNotEmpty()) {
-                            if (!customGroupList.contains(trimmed)) {
-                                customGroupList = customGroupList + trimmed
-                            }
-                            groupName = trimmed
-                        }
-                        showNewGroupDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
-                    shape = CircleShape
-                ) {
-                    Text("Add", color = CobaltLabel)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNewGroupDialog = false }) {
-                    Text("Cancel", color = MutedText)
+        val addGroup = {
+            val trimmed = newGroupInput.trim()
+            if (trimmed.isNotEmpty()) {
+                if (trimmed !in customGroupList) customGroupList = customGroupList + trimmed
+                groupName = trimmed
+            }
+            showNewGroupDialog = false
+        }
+        AppDialog(
+            title = "New group",
+            onDismiss = { showNewGroupDialog = false },
+            buttons = {
+                PrimaryButton("Add group", onClick = addGroup, enabled = newGroupInput.isNotBlank())
+                QuietButton("Cancel", onClick = { showNewGroupDialog = false }, color = SecondaryText)
+            }
+        ) {
+            AppTextField(
+                value = newGroupInput,
+                onValueChange = { newGroupInput = it },
+                label = "Group name",
+                showsLabel = false,
+                placeholder = "For example, Garden",
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+            )
+        }
+    }
+}
+
+private val shortDayNames = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+
+/** Weeks start on Monday across the app; days are stored as 0 = Sunday. */
+private val weekOrder = listOf(1, 2, 3, 4, 5, 6, 0)
+
+private fun repeatSummary(mode: String, days: Set<Int>, timesPerWeek: Int, monthDays: Set<Int>): String = when (mode) {
+    "weekdays" -> when {
+        days.isEmpty() || days.size == 7 -> "Every day"
+        days == setOf(1, 2, 3, 4, 5) -> "Weekdays"
+        days == setOf(0, 6) -> "Weekends"
+        else -> weekOrder.filter { it in days }.joinToString(", ") { shortDayNames[it] }
+    }
+    "times_per_week" -> if (timesPerWeek == 1) "Once a week" else "$timesPerWeek times a week"
+    "month_days" -> "Monthly on " + monthDays.sorted().joinToString(", ")
+    else -> "Every day"
+}
+
+@Composable
+private fun EditableIcon(habit: Habit, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(68.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(role = Role.Button, onClickLabel = "Change icon", onClick = onClick)
+            .semantics { contentDescription = "Icon" }
+    ) {
+        HabitIconTile(habit, size = 62.dp)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(CardSurface)
+                .padding(2.dp)
+                .clip(CircleShape)
+                .background(habit.color.color),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.Edit, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun ColorRow(selected: HabitColor, onSelect: (HabitColor) -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).selectableGroup()) {
+        HabitColor.entries.forEach { option ->
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clip(CircleShape)
+                    .selectable(selected = option == selected, role = Role.RadioButton) { onSelect(option) }
+                    .semantics { contentDescription = option.label },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(Modifier.size(28.dp).clip(CircleShape).background(option.color))
+                if (option == selected) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                 }
             }
-        )
+        }
     }
 }
 
+/** One reminder time; tapping it opens the time picker. */
 @Composable
-private fun FormSectionCard(
-    title: String? = null,
-    content: @Composable () -> Unit
-) {
-    Column(
+private fun ReminderTimeRow(label: String, canRemove: Boolean, onClick: () -> Unit, onRemove: () -> Unit) {
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(CardSurface)
-            .border(1.dp, Hairline, RoundedCornerShape(12.dp))
-            .padding(12.dp)
+            .clickable(role = Role.Button, onClickLabel = "Change time", onClick = onClick)
+            .heightIn(min = 52.dp)
+            .padding(start = 66.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        if (title != null) {
-            Text(
-                text = title,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = SecondaryText
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-        content()
+        Text(label, style = AppType.Heading, color = CobaltBlue, modifier = Modifier.weight(1f))
+        if (canRemove) AppIconButton(Icons.Rounded.Close, "Remove $label", onClick = onRemove, tint = MutedText)
     }
 }
 
 @Composable
-private fun SelectPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
+private fun PresetBrowser(
+    category: HabitPresetCategory,
+    onCategoryChange: (HabitPresetCategory) -> Unit,
+    onCreateOwn: () -> Unit,
+    onPick: (HabitPreset) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Box(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(if (selected) CobaltBlue else PageGround)
-            .border(1.dp, if (selected) CobaltBlue else Hairline, CircleShape)
-            .clickable { onClick() }
-            .padding(horizontal = 11.dp, vertical = 6.dp)
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) CobaltLabel else PrimaryText
+    val presets = remember(category) { HabitPresets.forCategory(category) }
+    Column(modifier = modifier.fillMaxWidth()) {
+        PrimaryButton(
+            "Create your own",
+            onClick = onCreateOwn,
+            icon = Icons.Rounded.Add,
+            modifier = Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)
         )
+        SectionTitle("Or start from an idea", Modifier.padding(start = ScreenPadding, end = ScreenPadding, top = 16.dp, bottom = 6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = ScreenPadding),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            HabitPresetCategory.entries.forEach { option ->
+                FormChip(option.label, selected = category == option, onClick = { onCategoryChange(option) }, background = CardSurface)
+            }
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(remember(category) { ScrollState(0) })
+                .padding(horizontal = ScreenPadding, vertical = 10.dp)
+        ) {
+            FormPanel {
+                presets.forEachIndexed { index, preset ->
+                    if (index > 0) FormDivider(74.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.Button) { onPick(preset) }
+                            .heightIn(min = 68.dp)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        HabitIconTile(Habit(title = preset.title, customIcon = preset.customIcon, type = preset.type.value))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(preset.title, style = AppType.BodyStrong, color = PrimaryText)
+                            Text(presetSummary(preset), style = AppType.Label, color = MutedText)
+                        }
+                        Icon(Icons.Rounded.Add, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(22.dp))
+                    }
+                }
+            }
+        }
     }
 }
 
-@Composable
-private fun CircleIconStepButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .size(30.dp)
-            .clip(CircleShape)
-            .background(PageGround)
-            .border(1.dp, Hairline, CircleShape)
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, contentDescription = null, tint = PrimaryText, modifier = Modifier.size(16.dp))
-    }
+private fun presetSummary(preset: HabitPreset): String {
+    val amount = if (preset.targetValue == 1 && preset.unit == "times") "Once" else "${preset.targetValue} ${preset.unit}"
+    return if (preset.type == HabitType.QUIT) "Quit · limit ${preset.targetValue} ${preset.unit} a day" else "$amount a day"
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HabitIconPickerDialog(
     currentCustomIcon: String,
+    habit: Habit,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var tabIndex by remember { mutableIntStateOf(if (currentCustomIcon.startsWith("emoji:")) 1 else 0) }
-    var customEmojiText by remember {
-        mutableStateOf(HabitIconResolver.customEmoji(currentCustomIcon) ?: "")
-    }
+    var showsEmoji by remember { mutableStateOf(currentCustomIcon.startsWith("emoji:")) }
+    var customEmoji by remember { mutableStateOf("") }
+    val color = habit.color
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    FullScreenPage(
+        title = "Choose an icon",
+        onBack = onDismiss,
+        closes = true,
+        actions = { QuietButton("Automatic", onClick = { onSelect("") }, fillWidth = false) }
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.90f)
-                .heightIn(max = 520.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = PageGround
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Choose Icon or Emoji", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = PrimaryText)
-                    TextButton(onClick = { onSelect("") }) {
-                        Text("Auto", color = CobaltBlue)
+        SegmentedControl(
+            options = listOf(false, true),
+            selected = showsEmoji,
+            label = { if (it) "Emoji" else "Icons" },
+            onSelect = { showsEmoji = it }
+        )
+        AppCard(padding = 10.dp, spacing = 4.dp) {
+            if (showsEmoji) {
+                HabitIconResolver.selectableEmojis.chunked(5).forEach { row ->
+                    IconRow(row, { "emoji:$it" == currentCustomIcon }, { onSelect("emoji:$it") }, { "Emoji $it" }, color) {
+                        Text(it, fontSize = 26.sp, lineHeight = 34.sp)
                     }
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(CircleShape)
-                        .background(CardSurface)
-                        .padding(4.dp)
-                ) {
-                    listOf("Icons", "Emoji").forEachIndexed { idx, label ->
-                        val sel = tabIndex == idx
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(CircleShape)
-                                .background(if (sel) CobaltBlue else Color.Transparent)
-                                .clickable { tabIndex = idx }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (sel) CobaltLabel else PrimaryText
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    if (tabIndex == 0) {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            HabitIconResolver.selectableIcons.forEach { option ->
-                                val isSel = currentCustomIcon == "icon:${option.key}"
-                                Column(
-                                    modifier = Modifier
-                                        .width(68.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (isSel) CobaltBlue.copy(alpha = 0.12f) else CardSurface)
-                                        .border(1.dp, if (isSel) CobaltBlue else Hairline, RoundedCornerShape(10.dp))
-                                        .clickable { onSelect("icon:${option.key}") }
-                                        .padding(vertical = 8.dp, horizontal = 4.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Icon(option.icon, contentDescription = option.label, tint = CobaltBlue, modifier = Modifier.size(22.dp))
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(option.label, fontSize = 10.sp, color = SecondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = customEmojiText,
-                                onValueChange = { customEmojiText = it.take(16) },
-                                label = { Text("Any Emoji") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Button(
-                                onClick = {
-                                    val trimmed = customEmojiText.trim()
-                                    if (trimmed.isNotEmpty()) onSelect("emoji:$trimmed")
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
-                                shape = CircleShape,
-                                enabled = customEmojiText.trim().isNotEmpty()
-                            ) {
-                                Text("Use", color = CobaltLabel)
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            HabitIconResolver.selectableEmojis.forEach { emoji ->
-                                val isSel = currentCustomIcon == "emoji:$emoji"
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (isSel) CobaltBlue.copy(alpha = 0.15f) else CardSurface)
-                                        .border(1.dp, if (isSel) CobaltBlue else Hairline, RoundedCornerShape(10.dp))
-                                        .clickable { onSelect("emoji:$emoji") },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(emoji, fontSize = 22.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onDismiss) {
-                        Text("Cancel", color = MutedText)
+            } else {
+                HabitIconResolver.selectableIcons.chunked(5).forEach { row ->
+                    IconRow(row, { "icon:${it.key}" == currentCustomIcon }, { onSelect("icon:${it.key}") }, { it.label }, color) {
+                        Icon(it.icon, contentDescription = null, tint = color.color, modifier = Modifier.size(28.dp))
                     }
                 }
             }
         }
+        if (showsEmoji) {
+            AppTextField(
+                value = customEmoji,
+                onValueChange = { customEmoji = it.take(16) },
+                label = "Any other emoji",
+                background = CardSurface,
+                trailing = {
+                    QuietButton(
+                        "Use",
+                        onClick = { onSelect("emoji:${customEmoji.trim()}") },
+                        enabled = customEmoji.isNotBlank(),
+                        fillWidth = false
+                    )
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun <T> IconRow(
+    items: List<T>,
+    isSelected: (T) -> Boolean,
+    onSelect: (T) -> Unit,
+    label: (T) -> String,
+    color: HabitColor,
+    content: @Composable (T) -> Unit
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        items.forEach { item ->
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(60.dp)
+                    .clip(ControlShape)
+                    .background(if (isSelected(item)) color.tint else Color.Transparent)
+                    .then(if (isSelected(item)) Modifier.border(2.dp, color.color, ControlShape) else Modifier)
+                    .selectable(selected = isSelected(item), role = Role.RadioButton) { onSelect(item) }
+                    .semantics { contentDescription = label(item) },
+                contentAlignment = Alignment.Center
+            ) { content(item) }
+        }
+        repeat(5 - items.size) { Spacer(Modifier.weight(1f)) }
     }
 }

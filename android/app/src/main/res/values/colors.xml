@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- For the system bars and the home screen widget. The app itself uses theme/Color.kt. -->
 <resources>
-    <color name="page_ground">#FFFFFF</color>
-    <color name="card_surface">#F2F6FF</color>
-    <color name="primary_text">#0A193A</color>
-    <color name="secondary_text">#33466E</color>
-    <color name="muted_text">#56688F</color>
-    <color name="navy_surface">#0B1A3B</color>
+    <color name="page_ground">#F4F6FA</color>
+    <color name="card_surface">#FFFFFF</color>
+    <color name="track_surface">#E6EAF2</color>
+    <color name="primary_text">#0F1B33</color>
+    <color name="secondary_text">#46536E</color>
+    <color name="muted_text">#66718A</color>
     <color name="cobalt_blue">#0055FF</color>
-    <color name="hairline">#D4E0F7</color>
+    <color name="negative_red">#D92D3A</color>
 </resources>

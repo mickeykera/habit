@@ -139,8 +139,9 @@ final class Habit {
     }
 
     var customEmoji: String? {
-        guard customIcon.hasPrefix("emoji:") else { return nil }
-        let val = String(customIcon.dropFirst("emoji:".count))
+        let code = HabitIconCode.icon(customIcon)
+        guard code.hasPrefix("emoji:") else { return nil }
+        let val = String(code.dropFirst("emoji:".count))
         return val.isEmpty ? nil : val
     }
 
@@ -212,30 +213,18 @@ final class Habit {
         }
     }
 
-    func isScheduled(on date: Date) -> Bool {
+    func isScheduled(on date: Date) -> Bool { schedule.includes(date) }
+
+    /// The days this habit is planned for, read once so that many dates can be checked quickly.
+    var schedule: HabitSchedule {
         let calendar = Calendar.current
-        let day = calendar.startOfDay(for: date)
-        if let startDate, day < calendar.startOfDay(for: startDate) {
-            return false
-        }
-        if let endDate, day > calendar.startOfDay(for: endDate) {
-            return false
-        }
-        switch taskDaysMode {
-        case "weekdays":
-            let weekday = calendar.component(.weekday, from: day)
-            return isScheduled(on: weekday)
-        case "month_days":
-            let list = monthDays
-            if list.isEmpty { return true }
-            let dom = calendar.component(.day, from: day)
-            return list.contains(dom)
-        case "times_per_week", "everyday":
-            return true
-        default:
-            let weekday = calendar.component(.weekday, from: day)
-            return isScheduled(on: weekday)
-        }
+        let anyWeekday = ["everyday", "times_per_week", "month_days"].contains(taskDaysMode)
+        return HabitSchedule(
+            start: startDate.map { calendar.startOfDay(for: $0) },
+            end: endDate.map { calendar.startOfDay(for: $0) },
+            weekdays: anyWeekday ? [] : Set(scheduleDays),
+            monthDays: taskDaysMode == "month_days" ? Set(monthDays) : []
+        )
     }
 
     /// Whether this habit is scheduled on a given weekday (1=Sunday…7=Saturday
@@ -313,5 +302,22 @@ final class Habit {
         self.createdAt = createdAt
         self.sortOrder = sortOrder
         self.logs = logs
+    }
+}
+
+/// Weekdays are 0 = Sunday to 6 = Saturday. An empty set allows every day.
+struct HabitSchedule {
+    let start: Date?
+    let end: Date?
+    let weekdays: Set<Int>
+    let monthDays: Set<Int>
+
+    func includes(_ date: Date) -> Bool {
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: date)
+        if let start, day < start { return false }
+        if let end, day > end { return false }
+        return (weekdays.isEmpty || weekdays.contains(calendar.component(.weekday, from: day) - 1))
+            && (monthDays.isEmpty || monthDays.contains(calendar.component(.day, from: day)))
     }
 }

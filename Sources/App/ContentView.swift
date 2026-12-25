@@ -10,10 +10,10 @@ enum AppTab: Int, CaseIterable, Sendable {
 
     var icon: String {
         switch self {
-        case .today: "house.fill"
+        case .today: "checkmark.circle.fill"
         case .calendar: "calendar"
         case .friends: "person.2.fill"
-        case .report: "list.bullet.clipboard.fill"
+        case .report: "chart.bar.fill"
         case .settings: "gearshape.fill"
         }
     }
@@ -35,8 +35,6 @@ struct ContentView: View {
     @Environment(AdManager.self) private var adManager
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var navTabNamespace
     @State private var selectedTab: AppTab = .today
     @State private var showAddHabitSheet = false
     @State private var showPaywallSheet = false
@@ -54,54 +52,16 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !subscriptionManager.isSubscribed {
-                BannerAdBar(isSubscribed: subscriptionManager.isSubscribed) {
-                    showPaywallSheet = true
+            TabView(selection: $selectedTab) {
+                ForEach(AppTab.allCases, id: \.self) { tab in
+                    screen(for: tab)
+                        .toolbarBackground(Color.cardSurface, for: .tabBar)
+                        .toolbarBackground(.visible, for: .tabBar)
+                        .tabItem { Label(tab.title, systemImage: tab.icon) }
+                        .tag(tab)
                 }
             }
-
-            ZStack(alignment: .bottom) {
-                Color.pageGround
-                    .ignoresSafeArea()
-
-                ZStack {
-                    TodayView(onOpenSettings: {
-                        withAnimation(reduceMotion ? .none : .snappySpring) {
-                            selectedTab = .settings
-                        }
-                    })
-                    .opacity(selectedTab == .today ? 1 : 0)
-                    .scaleEffect(selectedTab == .today ? 1 : 0.985)
-                    .allowsHitTesting(selectedTab == .today)
-
-                    CalendarView()
-                        .opacity(selectedTab == .calendar ? 1 : 0)
-                        .scaleEffect(selectedTab == .calendar ? 1 : 0.985)
-                        .allowsHitTesting(selectedTab == .calendar)
-
-                    FriendsView(isActive: selectedTab == .friends)
-                        .opacity(selectedTab == .friends ? 1 : 0)
-                        .scaleEffect(selectedTab == .friends ? 1 : 0.985)
-                        .allowsHitTesting(selectedTab == .friends)
-
-                    ReportView()
-                        .opacity(selectedTab == .report ? 1 : 0)
-                        .scaleEffect(selectedTab == .report ? 1 : 0.985)
-                        .allowsHitTesting(selectedTab == .report)
-
-                    SettingsView()
-                        .opacity(selectedTab == .settings ? 1 : 0)
-                        .scaleEffect(selectedTab == .settings ? 1 : 0.985)
-                        .allowsHitTesting(selectedTab == .settings)
-                }
-                .animation(reduceMotion ? .none : .snappySpring, value: selectedTab)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                // Floating Pill Bottom Navigation Bar
-                floatingNavigationBar
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 12)
-            }
+            .tint(.cobaltBlue)
 
             if !subscriptionManager.isSubscribed {
                 BannerAdBar(isSubscribed: subscriptionManager.isSubscribed) {
@@ -109,8 +69,9 @@ struct ContentView: View {
                 }
             }
         }
-        .background(Color.pageGround.ignoresSafeArea())
-        .id("wallpaper-\(wallpaperTheme)")
+        .background(Color.cardSurface.ignoresSafeArea())
+        .preferredColorScheme(.light)
+        .onChange(of: wallpaperTheme, initial: true) { _, id in Wallpaper.shared.id = id }
         .overlay {
             if isLocked {
                 SafeLockScreen { isSafeLockUnlocked = true }
@@ -156,6 +117,7 @@ struct ContentView: View {
             if phase == .background && SafeLockHelper.isLockActive {
                 isSafeLockUnlocked = false
             } else if phase == .active {
+                DayClock.shared.refresh()
                 if isLocked { safeLockWindow.show { isSafeLockUnlocked = true } }
                 Task {
                     await subscriptionManager.updateEntitlements(syncService: syncService)
@@ -173,66 +135,15 @@ struct ContentView: View {
         }
     }
 
-    private var floatingNavigationBar: some View {
-        HStack(spacing: 6) {
-            ForEach(AppTab.allCases, id: \.self) { tab in
-                let isSelected = selectedTab == tab
-
-                if tab == .today && selectedTab == .today {
-                    // Smart `+` Shortcut: Solid Royal Blue circular button to open AddHabitSheet
-                    Button {
-                        showAddHabitSheet = true
-                    } label: {
-                        ZStack {
-                            Circle()
-                                .fill(Color.cobaltBlue)
-                                .frame(width: 44, height: 44)
-                                .shadow(color: Color.cobaltBlue.opacity(0.28), radius: 8, y: 3)
-
-                            Image(systemName: "plus")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(Color.cobaltLabel)
-                        }
-                    }
-                    .buttonStyle(AppPillButtonStyle())
-                    .frame(maxWidth: .infinity)
-                    .transition(.scale(scale: 0.85).combined(with: .opacity))
-                } else {
-                    Button {
-                        withAnimation(reduceMotion ? .none : .snappySpring) {
-                            selectedTab = tab
-                        }
-                    } label: {
-                        ZStack {
-                            if isSelected {
-                                Capsule()
-                                    .fill(Color.cobaltBlue.opacity(0.14))
-                                    .frame(height: 38)
-                                    .matchedGeometryEffect(id: "activeNavPill", in: navTabNamespace)
-                            }
-
-                            Image(systemName: tab.icon)
-                                .font(.system(size: 18, weight: isSelected ? .semibold : .regular))
-                                .foregroundStyle(
-                                    isSelected ? Color.cobaltBlue : Color.secondaryText
-                                )
-                                .scaleEffect(isSelected ? 1.06 : 1.0)
-                                .frame(width: 44, height: 38)
-                        }
-                    }
-                    .buttonStyle(AppPillButtonStyle())
-                    .frame(maxWidth: .infinity)
-                }
-            }
+    @ViewBuilder
+    private func screen(for tab: AppTab) -> some View {
+        switch tab {
+        case .today: TodayView(onAdd: { showAddHabitSheet = true })
+        case .calendar: CalendarView(onAdd: { showAddHabitSheet = true })
+        case .friends: FriendsView(isActive: selectedTab == .friends)
+        case .report: ReportView()
+        case .settings: SettingsView()
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(
-            Capsule()
-                .stroke(Color.hairline.opacity(0.85), lineWidth: 1)
-        )
-        .shadow(color: Color.navySurface.opacity(0.14), radius: 14, y: 6)
     }
 }
 

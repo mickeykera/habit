@@ -6,17 +6,24 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.os.Bundle
+import android.view.View
 import android.widget.RemoteViews
+import androidx.compose.ui.graphics.toArgb
 import com.habittracker.app.MainActivity
 import com.habittracker.app.R
 import com.habittracker.app.data.AppDatabase
 import com.habittracker.app.data.HabitType
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import com.habittracker.app.domain.CompletionTally
+import com.habittracker.app.domain.HabitHistory
+import com.habittracker.app.domain.color
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class HabitWidgetProvider : AppWidgetProvider() {
 
@@ -35,7 +42,19 @@ class HabitWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) = onUpdate(context, appWidgetManager, intArrayOf(appWidgetId))
+
+    private class Row(val title: String, val icon: Int, val color: Int, val isOpen: Boolean)
+
     companion object {
+        private const val HEADER_DP = 72
+        private const val ROW_DP = 28
+
         fun updateAllWidgets(context: Context) {
             val appContext = context.applicationContext
             val manager = AppWidgetManager.getInstance(appContext)
@@ -55,47 +74,32 @@ class HabitWidgetProvider : AppWidgetProvider() {
         ) {
             val today = LocalDate.now()
             val todayStr = today.toString()
-            val dateTitle = today.format(DateTimeFormatter.ofPattern("EEE, MMM dd", Locale.getDefault()))
+            val dateTitle = today.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault()))
 
             val dao = AppDatabase.getInstance(context).habitDao()
             val allActive = dao.getAllHabits().filter { !it.isArchived }
             val activeHabits = allActive.filter { it.isScheduledOnDate(today) }
-            val logs = dao.getLogsInRange(todayStr, todayStr).associateBy { it.habitId }
+            // Counted like in the app, which needs the days before today for "times a week" habits
+            val history = HabitHistory(allActive, dao.getLogsInRange("0000-01-01", todayStr), today)
+            val tally = CompletionTally.of(history.days, listOf(today))
 
-            var completedCount = 0
-            val lines = mutableListOf<String>()
-
-            for (habit in activeHabits) {
-                val log = logs[habit.id]
-                val isSkipped = log?.isSkipped == true
-                val isDone = !isSkipped && if (habit.habitType == HabitType.QUIT) {
-                    log?.isSlip != true
-                } else {
-                    log?.isCompleted == true
+            val rows = activeHabits.map { habit ->
+                val log = history.log(habit, todayStr)
+                val color = habit.color.color.toArgb()
+                val muted = context.getColor(R.color.muted_text)
+                when {
+                    log?.isSkipped == true -> Row(habit.title, R.drawable.widget_skipped, muted, isOpen = false)
+                    habit.habitType == HabitType.QUIT && log?.isSlip == true ->
+                        Row(habit.title, R.drawable.widget_slipped, context.getColor(R.color.negative_red), isOpen = false)
+                    habit.habitType == HabitType.QUIT || log?.isCompleted == true -> Row(habit.title, R.drawable.widget_done, color, isOpen = false)
+                    else -> Row(habit.title, R.drawable.widget_open, color, isOpen = true)
                 }
-                if (isDone) completedCount++
+            }.sortedByDescending { it.isOpen } // What is left to do comes first
 
-                if (lines.size < 4) {
-                    val mark = if (habit.habitType == HabitType.QUIT && log?.isSlip == true) {
-                        "✕"
-                    } else if (isDone) {
-                        "✓"
-                    } else if (isSkipped) {
-                        "»"
-                    } else {
-                        "○"
-                    }
-                    lines.add("$mark ${habit.title}")
-                }
-            }
-
-            // Skipped habits don't count for or against the day
-            val countedHabits = activeHabits.count { logs[it.id]?.isSkipped != true }
-            val summaryText = "$completedCount/$countedHabits today"
-            val listText = when {
+            val message = when {
                 allActive.isEmpty() -> "Tap to add your first habit"
-                lines.isEmpty() -> "Nothing scheduled today"
-                else -> lines.joinToString("\n")
+                rows.isEmpty() -> "Nothing planned for today"
+                else -> null
             }
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {
@@ -108,11 +112,28 @@ class HabitWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
+            // Launchers report the widget's height in landscape as its minimum and in portrait as its maximum
+            val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val heightKey = if (isLandscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT
+
             for (appWidgetId in appWidgetIds) {
+                val height = manager.getAppWidgetOptions(appWidgetId).getInt(heightKey, 0)
+                val fitting = ((height - HEADER_DP) / ROW_DP).coerceIn(2, 12)
                 val views = RemoteViews(context.packageName, R.layout.habit_widget).apply {
                     setTextViewText(R.id.widget_date, dateTitle)
-                    setTextViewText(R.id.widget_progress, summaryText)
-                    setTextViewText(R.id.widget_habits_list, listText)
+                    setTextViewText(R.id.widget_summary, if (tally.scheduled > 0) "${tally.done} of ${tally.scheduled}" else "")
+                    setProgressBar(R.id.widget_progress, maxOf(1, tally.scheduled), tally.done, false)
+                    setViewVisibility(R.id.widget_progress, if (message == null) View.VISIBLE else View.GONE)
+                    setTextViewText(R.id.widget_message, message.orEmpty())
+                    setViewVisibility(R.id.widget_message, if (message == null) View.GONE else View.VISIBLE)
+                    removeAllViews(R.id.widget_rows)
+                    rows.take(fitting).forEach { row ->
+                        addView(R.id.widget_rows, RemoteViews(context.packageName, R.layout.habit_widget_row).apply {
+                            setImageViewResource(R.id.widget_row_icon, row.icon)
+                            setInt(R.id.widget_row_icon, "setColorFilter", row.color)
+                            setTextViewText(R.id.widget_row_title, row.title)
+                        })
+                    }
                     setOnClickPendingIntent(R.id.widget_root, pendingIntent)
                 }
                 manager.updateAppWidget(appWidgetId, views)

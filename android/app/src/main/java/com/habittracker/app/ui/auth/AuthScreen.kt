@@ -2,39 +2,22 @@ package com.habittracker.app.ui.auth
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowOutward
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -45,40 +28,46 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.habittracker.app.service.SupabaseSyncService
-import com.habittracker.app.theme.CardBrush
+import com.habittracker.app.theme.AppType
 import com.habittracker.app.theme.CardSurface
-import com.habittracker.app.theme.CobaltBlue
-import com.habittracker.app.theme.CobaltEnamelBrush
-import com.habittracker.app.theme.CobaltLabel
-import com.habittracker.app.theme.Hairline
 import com.habittracker.app.theme.MutedText
-import com.habittracker.app.theme.PageGround
+import com.habittracker.app.theme.NegativeRed
 import com.habittracker.app.theme.PrimaryText
-import com.habittracker.app.theme.ReverseBevel
+import com.habittracker.app.theme.RedTint
 import com.habittracker.app.theme.SecondaryText
-import com.habittracker.app.theme.TopLightBevel
-import com.habittracker.app.theme.WellBrush
+import com.habittracker.app.ui.components.AppCard
+import com.habittracker.app.ui.components.AppIconButton
+import com.habittracker.app.ui.components.AppTextField
+import com.habittracker.app.ui.components.ControlShape
+import com.habittracker.app.ui.components.FullScreenPage
+import com.habittracker.app.ui.components.PrimaryButton
+import com.habittracker.app.ui.components.SegmentedControl
 import kotlinx.coroutines.launch
 
+/** Sign in or create an account. A page of its own, so the keyboard never hides the fields. */
 @Composable
 fun AuthScreen(
     syncService: SupabaseSyncService,
     onAuthSuccess: () -> Unit,
-    onDismiss: (() -> Unit)? = null
+    onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val scrollState = rememberScrollState()
 
     var isSignUp by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
@@ -88,356 +77,116 @@ fun AuthScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(PageGround)
-            .verticalScroll(scrollState)
-            .padding(horizontal = 20.dp, vertical = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        if (onDismiss != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close",
+    fun submit() {
+        if (isLoading || email.isBlank() || password.isBlank()) return
+        errorMessage = null
+        isLoading = true
+        scope.launch {
+            val result = if (isSignUp) {
+                syncService.signUp(email, password, displayName.ifBlank { "Habit Tracker" })
+            } else {
+                syncService.signIn(email, password)
+            }
+            isLoading = false
+            result.onSuccess {
+                onAuthSuccess()
+            }.onFailure { err ->
+                errorMessage = err.message ?: "Couldn't sign in. Check your connection and try again."
+            }
+        }
+    }
+
+    FullScreenPage(title = if (isSignUp) "Create an account" else "Sign in", onBack = onDismiss, closes = true) {
+        Text(
+            "Your habits stay backed up and in step on every device you sign in to.",
+            style = AppType.Body,
+            color = SecondaryText
+        )
+        SegmentedControl(
+            options = listOf(false, true),
+            selected = isSignUp,
+            label = { if (it) "Sign up" else "Sign in" },
+            onSelect = {
+                isSignUp = it
+                errorMessage = null
+            }
+        )
+
+        AppCard(spacing = 14.dp) {
+            if (isSignUp) {
+                AppTextField(
+                    value = displayName,
+                    onValueChange = { displayName = it },
+                    label = "Your name",
+                    placeholder = "Shown to your friends",
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next)
+                )
+            }
+            AppTextField(
+                value = email,
+                onValueChange = { email = it },
+                label = "Email",
+                placeholder = "name@example.com",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next, autoCorrect = false)
+            )
+            AppTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = "Password",
+                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                trailing = {
+                    AppIconButton(
+                        icon = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        label = if (showPassword) "Hide password" else "Show password",
+                        onClick = { showPassword = !showPassword },
                         tint = MutedText
                     )
                 }
-            }
-        } else {
-            Spacer(modifier = Modifier.height(24.dp))
-        }
-
-        // Brand Icon & Title
-        Box(
-            modifier = Modifier
-                .size(64.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(CardSurface),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.CheckCircle,
-                contentDescription = null,
-                tint = CobaltBlue,
-                modifier = Modifier.size(32.dp)
             )
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Text(
-            text = "Habit Tracker",
-            fontSize = 28.sp,
-            fontWeight = FontWeight.Bold,
-            color = PrimaryText
-        )
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        Text(
-            text = "Build discipline, break barriers.",
-            fontSize = 14.sp,
-            color = SecondaryText
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Toggle Switcher Pill
-        Row(
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(CardSurface)
-                .border(1.dp, Hairline, CircleShape)
-                .padding(4.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .then(
-                        if (!isSignUp) {
-                            Modifier
-                                .clip(CircleShape)
-                                .background(CobaltBlue)
-                        } else {
-                            Modifier.clip(CircleShape)
-                        }
-                    )
-                    .clickable {
-                        isSignUp = false
-                        errorMessage = null
-                    }
-                    .padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Sign In",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (!isSignUp) CobaltLabel else PrimaryText
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .then(
-                        if (isSignUp) {
-                            Modifier
-                                .clip(CircleShape)
-                                .background(CobaltBlue)
-                        } else {
-                            Modifier.clip(CircleShape)
-                        }
-                    )
-                    .clickable {
-                        isSignUp = true
-                        errorMessage = null
-                    }
-                    .padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Create Account",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isSignUp) CobaltLabel else PrimaryText
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(18.dp))
-
-        // Error Banner
-        AnimatedVisibility(visible = errorMessage != null) {
-            errorMessage?.let { msg ->
+            errorMessage?.let { message ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFFFFEBEE))
-                        .border(1.dp, Color(0xFFFFCDD2), RoundedCornerShape(8.dp))
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .clip(ControlShape)
+                        .background(RedTint)
+                        .padding(14.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = Color(0xFFD32F2F),
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.size(8.dp))
-                    Text(text = msg, fontSize = 13.sp, color = Color(0xFFD32F2F))
+                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = NegativeRed, modifier = Modifier.size(20.dp))
+                    Text(message, style = AppType.Label, color = PrimaryText)
                 }
-                Spacer(modifier = Modifier.height(12.dp))
             }
-        }
-
-        // Form Card
-        val fieldColors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = PrimaryText,
-            unfocusedTextColor = PrimaryText,
-            focusedContainerColor = PageGround,
-            unfocusedContainerColor = PageGround,
-            focusedBorderColor = CobaltBlue,
-            unfocusedBorderColor = Hairline,
-            focusedPlaceholderColor = MutedText,
-            unfocusedPlaceholderColor = MutedText,
-            cursorColor = CobaltBlue
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(CardSurface)
-                .padding(18.dp)
-        ) {
-            if (isSignUp) {
-                Text(text = "Display Name", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = SecondaryText)
-                Spacer(modifier = Modifier.height(4.dp))
-                OutlinedTextField(
-                    value = displayName,
-                    onValueChange = { displayName = it },
-                    placeholder = { Text("e.g. Alex Rivera") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-            }
-
-            Text(text = "Email Address", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = SecondaryText)
-            Spacer(modifier = Modifier.height(4.dp))
-            OutlinedTextField(
-                value = email,
-                onValueChange = { email = it },
-                placeholder = { Text("name@example.com") },
-                singleLine = true,
-                colors = fieldColors,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Text(text = "Password", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = SecondaryText)
-            Spacer(modifier = Modifier.height(4.dp))
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                placeholder = { Text("••••••••") },
-                singleLine = true,
-                colors = fieldColors,
-                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    IconButton(onClick = { showPassword = !showPassword }) {
-                        Icon(
-                            imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            contentDescription = if (showPassword) "Hide password" else "Show password",
-                            tint = MutedText
-                        )
-                    }
+            PrimaryButton(
+                label = when {
+                    isLoading -> "One moment…"
+                    isSignUp -> "Create account"
+                    else -> "Sign in"
                 },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            Button(
-                onClick = {
-                    errorMessage = null
-                    isLoading = true
-                    scope.launch {
-                        val result = if (isSignUp) {
-                            syncService.signUp(email, password, displayName.ifBlank { "Habit Tracker" })
-                        } else {
-                            syncService.signIn(email, password)
-                        }
-                        isLoading = false
-                        result.onSuccess {
-                            onAuthSuccess()
-                        }.onFailure { err ->
-                            errorMessage = err.message ?: "Authentication failed"
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
+                onClick = { submit() },
                 enabled = !isLoading && email.isNotBlank() && password.isNotBlank()
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(color = CobaltLabel, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                } else {
-                    Text(
-                        text = if (isSignUp) "Create Account" else "Sign In",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = CobaltLabel
-                    )
+            )
+        }
+
+        Text("Or continue with", style = AppType.Label, color = SecondaryText, modifier = Modifier.align(Alignment.CenterHorizontally))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Google" to "google", "Apple" to "apple", "GitHub" to "github").forEach { (name, provider) ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp)
+                        .clip(ControlShape)
+                        .background(CardSurface)
+                        .clickable(role = Role.Button, onClickLabel = "Continue with $name") {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(syncService.getOAuthUrl(provider))))
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(name, style = AppType.Button, color = PrimaryText)
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // OR Divider
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(1.dp)
-                    .background(Hairline)
-            )
-            Text(
-                text = "OR CONTINUE WITH",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MutedText,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(1.dp)
-                    .background(Hairline)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // OAuth Options (Supabase OAuth)
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            OAuthButtonRow(
-                title = "Continue with Google",
-                onClick = {
-                    val url = syncService.getOAuthUrl("google")
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                }
-            )
-
-            OAuthButtonRow(
-                title = "Continue with Apple",
-                onClick = {
-                    val url = syncService.getOAuthUrl("apple")
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                }
-            )
-
-            OAuthButtonRow(
-                title = "Continue with GitHub",
-                onClick = {
-                    val url = syncService.getOAuthUrl("github")
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                }
-            )
-        }
-
-        Spacer(modifier = Modifier.height(30.dp))
-    }
-}
-
-@Composable
-private fun OAuthButtonRow(
-    title: String,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(CircleShape)
-            .background(CardSurface)
-            .border(1.dp, Hairline, CircleShape)
-            .clickable { onClick() }
-            .padding(horizontal = 20.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = title,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            color = PrimaryText
-        )
-        Spacer(modifier = Modifier.weight(1f))
-        Icon(
-            imageVector = Icons.Default.ArrowOutward,
-            contentDescription = null,
-            tint = MutedText,
-            modifier = Modifier.size(14.dp)
-        )
     }
 }

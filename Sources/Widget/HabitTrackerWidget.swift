@@ -2,17 +2,26 @@ import WidgetKit
 import SwiftUI
 import Foundation
 
+/// Written by the app, one per day (see `LocalJSONStore`).
 struct HabitWidgetSnapshot: Codable, Sendable {
+    struct Item: Codable, Sendable {
+        let title: String
+        let state: String
+        let color: String
+    }
+
     let dateLabel: String
     let completed: Int
     let total: Int
-    let lines: [String]
+    let items: [Item]
+    let message: String?
 
     static let empty = HabitWidgetSnapshot(
-        dateLabel: "Today's Habits",
+        dateLabel: "Today",
         completed: 0,
         total: 0,
-        lines: ["Open HabitTracker to sync habits"]
+        items: [],
+        message: "Open HabitTracker to see your habits"
     )
 }
 
@@ -32,7 +41,13 @@ struct HabitWidgetProvider: TimelineProvider {
                 dateLabel: "Today",
                 completed: 2,
                 total: 4,
-                lines: ["✓ Drink Water", "✓ Walk", "○ Read a Book", "○ Meditate"]
+                items: [
+                    .init(title: "Read a book", state: "open", color: "amber"),
+                    .init(title: "Meditate", state: "open", color: "violet"),
+                    .init(title: "Drink water", state: "done", color: "sky"),
+                    .init(title: "Walk", state: "done", color: "green")
+                ],
+                message: nil
             )
         )
     }
@@ -71,49 +86,88 @@ struct HabitWidgetProvider: TimelineProvider {
 
 struct HabitTrackerWidgetEntryView: View {
     var entry: HabitWidgetProvider.Entry
+    @Environment(\.widgetFamily) private var family
 
-    private let electricBlue = Color(red: 0x00 / 255.0, green: 0x55 / 255.0, blue: 0xFF / 255.0)
-    private let cardSurface = Color(red: 0xF2 / 255.0, green: 0xF6 / 255.0, blue: 0xFF / 255.0)
-    private let navySurface = Color(red: 0x0B / 255.0, green: 0x1A / 255.0, blue: 0x3B / 255.0)
-    private let primaryText = Color(red: 0x0A / 255.0, green: 0x19 / 255.0, blue: 0x3A / 255.0)
-    private let mutedText = Color(red: 0x56 / 255.0, green: 0x68 / 255.0, blue: 0x8F / 255.0)
+    private let ink = widgetColor(0x0F1B33)
+    private let softInk = widgetColor(0x46536E)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let snapshot = entry.snapshot
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("HabitTracker")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(navySurface)
-
-                Spacer()
-
-                Text("\(entry.snapshot.completed)/\(entry.snapshot.total)")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(electricBlue)
-                    .clipShape(Capsule())
-            }
-
-            Text(entry.snapshot.dateLabel)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(mutedText)
-
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(Array(entry.snapshot.lines.prefix(4).enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(primaryText)
-                        .lineLimit(1)
+                Text(snapshot.dateLabel).font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
+                Spacer(minLength: 4)
+                if snapshot.total > 0 {
+                    Text(family == .systemSmall ? "\(snapshot.completed)/\(snapshot.total)" : "\(snapshot.completed) of \(snapshot.total)")
+                        .font(.system(size: 13, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(softInk)
                 }
             }
-
+            .lineLimit(1)
+            if let message = snapshot.message {
+                Text(message).font(.system(size: 13)).foregroundStyle(softInk).padding(.top, 8)
+            } else {
+                progressBar(snapshot)
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(Array(snapshot.items.prefix(4).enumerated()), id: \.offset) { _, item in row(item) }
+                }
+            }
             Spacer(minLength: 0)
         }
-        .padding(12)
         .containerBackground(.white, for: .widget)
     }
+
+    private func progressBar(_ snapshot: HabitWidgetSnapshot) -> some View {
+        Capsule()
+            .fill(widgetColor(0xE6EAF2))
+            .overlay(alignment: .leading) {
+                GeometryReader { geometry in
+                    Capsule()
+                        .fill(widgetColor(0x0055FF))
+                        .frame(width: geometry.size.width * Double(snapshot.completed) / Double(max(1, snapshot.total)))
+                }
+            }
+            .frame(height: 6)
+            .padding(.vertical, 9)
+            .accessibilityHidden(true)
+    }
+
+    private func row(_ item: HabitWidgetSnapshot.Item) -> some View {
+        let (icon, tint): (String, Color) = switch item.state {
+        case "done": ("checkmark.circle.fill", habitColor(item.color))
+        case "slipped": ("xmark.circle.fill", widgetColor(0xD92D3A))
+        case "skipped": ("minus.circle.fill", widgetColor(0x66718A))
+        default: ("circle", habitColor(item.color))
+        }
+        return HStack(spacing: 8) {
+            Image(systemName: icon).font(.system(size: 15, weight: .medium)).foregroundStyle(tint)
+            Text(item.title).font(.system(size: 13, weight: .medium)).foregroundStyle(ink).lineLimit(1)
+        }
+    }
+
+    /// Same colours as `HabitColor` in the app.
+    private func habitColor(_ key: String) -> Color {
+        switch key {
+        case "sky": widgetColor(0x0E8FCB)
+        case "teal": widgetColor(0x0A968B)
+        case "green": widgetColor(0x2C9A53)
+        case "amber": widgetColor(0xC97A00)
+        case "coral": widgetColor(0xE5573F)
+        case "pink": widgetColor(0xD8457F)
+        case "violet": widgetColor(0x7A5AF0)
+        default: widgetColor(0x2F6BFF)
+        }
+    }
+}
+
+private func widgetColor(_ rgb: UInt32) -> Color {
+    Color(
+        .sRGB,
+        red: Double(rgb >> 16 & 0xFF) / 255,
+        green: Double(rgb >> 8 & 0xFF) / 255,
+        blue: Double(rgb & 0xFF) / 255
+    )
 }
 
 @main
@@ -124,8 +178,8 @@ struct HabitTrackerWidget: Widget {
         StaticConfiguration(kind: kind, provider: HabitWidgetProvider()) { entry in
             HabitTrackerWidgetEntryView(entry: entry)
         }
-        .configurationDisplayName("Daily Habits")
-        .description("Track your daily habit progress at a glance.")
+        .configurationDisplayName("Today's habits")
+        .description("See what is done and what is left today.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

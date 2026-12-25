@@ -1,26 +1,17 @@
 package com.habittracker.app
 
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.Dialog
-import kotlinx.coroutines.delay
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
-import android.content.SharedPreferences
+import androidx.compose.ui.platform.LocalDensity
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.lifecycle.lifecycleScope
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,27 +20,35 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -63,19 +62,24 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
-import com.habittracker.app.security.SecurityHelper
+import androidx.lifecycle.lifecycleScope
+import com.google.firebase.FirebaseApp
 import com.habittracker.app.data.AppDatabase
 import com.habittracker.app.data.Habit
+import com.habittracker.app.data.HabitDao
 import com.habittracker.app.data.LocalJsonStore
 import com.habittracker.app.monetization.AdManager
 import com.habittracker.app.monetization.BannerAdBar
@@ -83,33 +87,33 @@ import com.habittracker.app.monetization.HabitAdGateDialog
 import com.habittracker.app.monetization.SubscriptionManager
 import com.habittracker.app.monetization.SubscriptionPaywallDialog
 import com.habittracker.app.notifications.ReminderScheduler
+import com.habittracker.app.security.SecurityHelper
 import com.habittracker.app.service.SupabaseSyncService
-import com.habittracker.app.theme.CardBrush
+import com.habittracker.app.theme.AppType
 import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
-import com.habittracker.app.theme.CobaltEnamelBrush
 import com.habittracker.app.theme.CobaltLabel
-import com.habittracker.app.theme.ElectricBlueBright
-import com.habittracker.app.theme.Hairline
 import com.habittracker.app.theme.HabitTrackerTheme
+import com.habittracker.app.theme.Hairline
 import com.habittracker.app.theme.MutedText
-import com.habittracker.app.theme.NavySurface
+import com.habittracker.app.theme.NegativeRed
 import com.habittracker.app.theme.PageGround
-import com.habittracker.app.theme.ReverseBevel
+import com.habittracker.app.theme.PrimaryText
 import com.habittracker.app.theme.SecondaryText
-import com.habittracker.app.theme.TopLightBevel
-import com.habittracker.app.theme.WellBrush
 import com.habittracker.app.theme.applyWallpaperTheme
-import com.habittracker.app.ui.auth.AuthScreen
 import com.habittracker.app.ui.calendar.CalendarScreen
+import com.habittracker.app.ui.components.AppMotion
 import com.habittracker.app.ui.components.CheckInMethodDialog
-import com.habittracker.app.ui.components.pressScaleClickable
+import com.habittracker.app.ui.components.FullScreenDialog
+import com.habittracker.app.ui.components.IconTile
+import com.habittracker.app.ui.components.rememberHabitHistory
 import com.habittracker.app.ui.friends.FriendsScreen
 import com.habittracker.app.ui.report.ReportScreen
+import com.habittracker.app.ui.security.PinPad
 import com.habittracker.app.ui.settings.SettingsScreen
 import com.habittracker.app.ui.today.AddHabitDialog
 import com.habittracker.app.ui.today.TodayScreen
-import com.google.firebase.FirebaseApp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -169,7 +173,53 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-data class NavItem(val label: String, val icon: ImageVector)
+private enum class Tab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
+    TODAY("Today", Icons.Outlined.CheckCircle, Icons.Rounded.CheckCircle),
+    CALENDAR("Calendar", Icons.Outlined.CalendarMonth, Icons.Rounded.CalendarMonth),
+    FRIENDS("Friends", Icons.Outlined.People, Icons.Rounded.People),
+    REPORT("Report", Icons.Outlined.BarChart, Icons.Rounded.BarChart),
+    SETTINGS("Settings", Icons.Outlined.Settings, Icons.Rounded.Settings)
+}
+
+@Composable
+private fun TabBar(selectedIndex: Int, onSelect: (Int) -> Unit) {
+    // Five labels share one row, so they only grow a little with the phone's text size
+    val fontScale = LocalDensity.current.fontScale
+    val labelStyle = AppType.Caption.copy(fontSize = AppType.Caption.fontSize * (minOf(fontScale, 1.1f) / fontScale))
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).selectableGroup()) {
+        Tab.entries.forEachIndexed { index, tab ->
+            val selected = index == selectedIndex
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 60.dp)
+                    .selectable(
+                        selected = selected,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Tab,
+                        onClick = { onSelect(index) }
+                    )
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+            ) {
+                Icon(
+                    imageVector = if (selected) tab.selectedIcon else tab.icon,
+                    contentDescription = null,
+                    tint = if (selected) CobaltBlue else MutedText,
+                    modifier = Modifier.size(25.dp)
+                )
+                Text(
+                    text = tab.label,
+                    style = labelStyle,
+                    color = if (selected) CobaltBlue else MutedText,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
 
 @Composable
 fun MainScreen(
@@ -185,7 +235,7 @@ fun MainScreen(
     var showPaywallDialog by remember { mutableStateOf(false) }
     val isSubscribed by subscriptionManager.isSubscribed.collectAsState()
     val isAuthState by syncService.isAuthenticatedFlow.collectAsState()
-    val allHabits by habitDao.getActiveHabits().collectAsState(initial = emptyList())
+    val history = rememberHabitHistory(habitDao)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val prefs = remember(context) {
@@ -246,20 +296,14 @@ fun MainScreen(
         ReminderScheduler.rescheduleAll(context, habitDao)
     }
 
-    val navItems = listOf(
-        NavItem("Today", Icons.Default.Home),
-        NavItem("Calendar", Icons.Default.CalendarMonth),
-        NavItem("Friends", Icons.Default.People),
-        NavItem("Report", Icons.Default.BarChart),
-        NavItem("Settings", Icons.Default.Settings)
-    )
-
     val isLocked = !isSafeLockUnlocked && SecurityHelper.isLockActive(prefs)
 
     Scaffold(
-        topBar = {
-            if (!isSubscribed) {
-                Box(modifier = Modifier.statusBarsPadding()) {
+        bottomBar = {
+            Column(modifier = Modifier.fillMaxWidth().background(CardSurface).navigationBarsPadding()) {
+                HorizontalDivider(thickness = 1.dp, color = Hairline)
+                TabBar(selectedIndex = selectedIndex, onSelect = { selectedIndex = it })
+                if (!isSubscribed) {
                     BannerAdBar(
                         isSubscribed = false,
                         onUpgradeClick = { showPaywallDialog = true }
@@ -267,75 +311,16 @@ fun MainScreen(
                 }
             }
         },
-        bottomBar = {
-            Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 10.dp)
-                        .clip(CircleShape)
-                        .background(CardSurface)
-                        .border(1.dp, Hairline, CircleShape)
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
+        floatingActionButton = {
+            if (selectedIndex == 0) {
+                FloatingActionButton(
+                    onClick = { showAddHabitDialog = true },
+                    shape = RoundedCornerShape(18.dp),
+                    containerColor = CobaltBlue,
+                    contentColor = CobaltLabel,
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 3.dp, pressedElevation = 1.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceAround,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        navItems.forEachIndexed { index, item ->
-                            val isSelected = selectedIndex == index
-
-                            if (index == 0 && selectedIndex == 0) {
-                                // Smart + shortcut on Tab 1: Solid Royal Blue circular button
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(CobaltBlue)
-                                        .pressScaleClickable(pressedScale = 0.95f) { showAddHabitDialog = true },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Add,
-                                        contentDescription = "Add Habit",
-                                        tint = CobaltLabel,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .height(38.dp)
-                                        .clip(CircleShape)
-                                        .then(
-                                            if (isSelected) {
-                                                Modifier.background(CobaltBlue.copy(alpha = 0.12f))
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
-                                        .clickable { selectedIndex = index }
-                                        .padding(horizontal = 14.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = item.icon,
-                                        contentDescription = item.label,
-                                        tint = if (isSelected) CobaltBlue else SecondaryText,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (!isSubscribed) {
-                    BannerAdBar(
-                        isSubscribed = false,
-                        onUpgradeClick = { showPaywallDialog = true }
-                    )
+                    Icon(Icons.Rounded.Add, contentDescription = "Add habit", modifier = Modifier.size(28.dp))
                 }
             }
         },
@@ -348,21 +333,25 @@ fun MainScreen(
         ) {
             Crossfade(
                 targetState = selectedIndex,
-                animationSpec = tween(durationMillis = 220),
+                animationSpec = tween(durationMillis = AppMotion.FAST_MS),
                 label = "tabCrossfade"
             ) { targetIndex ->
+                // Settings works without it; the others stay blank for the moment it takes to load
+                val loaded = history
+                if (loaded == null && targetIndex != 4) return@Crossfade
                 when (targetIndex) {
                     0 -> TodayScreen(
+                        history = loaded!!,
                         habitDao = habitDao,
                         syncService = syncService,
                         isSubscribed = isSubscribed,
                         onOpenPaywall = { showPaywallDialog = true },
                         onOpenAdd = { showAddHabitDialog = true }
                     )
-                    1 -> CalendarScreen(habitDao, onOpenAdd = { showAddHabitDialog = true })
-                    2 -> FriendsScreen(syncService, habitDao)
+                    1 -> CalendarScreen(loaded!!, onOpenAdd = { showAddHabitDialog = true })
+                    2 -> FriendsScreen(syncService, loaded!!)
                     3 -> ReportScreen(
-                        habitDao = habitDao,
+                        history = loaded!!,
                         isSubscribed = isSubscribed,
                         onOpenPaywall = { showPaywallDialog = true }
                     )
@@ -380,7 +369,7 @@ fun MainScreen(
 
         if (showAddHabitDialog) {
             AddHabitDialog(
-                existingGroups = allHabits.map { it.groupName }.distinct(),
+                existingGroups = history?.habits.orEmpty().map { it.groupName }.distinct(),
                 isSubscribed = isSubscribed,
                 onOpenPaywall = { showPaywallDialog = true },
                 onDismiss = { showAddHabitDialog = false },
@@ -441,14 +430,7 @@ fun MainScreen(
     if (isLocked) {
         // A window of its own covers the bars and any open dialog, while the screens underneath
         // keep their state (a picked file or a half-written habit survives locking).
-        Dialog(
-            onDismissRequest = { (context as? android.app.Activity)?.moveTaskToBack(true) },
-            properties = DialogProperties(
-                dismissOnClickOutside = false,
-                usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false
-            )
-        ) {
+        FullScreenDialog(onBack = { (context as? android.app.Activity)?.moveTaskToBack(true) }) {
             SafeLockScreen(prefs = prefs, onUnlocked = { isSafeLockUnlocked = true })
         }
     }
@@ -456,7 +438,6 @@ fun MainScreen(
 
 @Composable
 private fun SafeLockScreen(prefs: SharedPreferences, onUnlocked: () -> Unit) {
-    var attempt by remember { mutableStateOf("") }
     var showError by remember { mutableStateOf(false) }
     // Persisted, so restarting the app doesn't reset the attempt limit
     var failures by remember { mutableIntStateOf(prefs.getInt("safe_lock_failures", 0)) }
@@ -472,7 +453,7 @@ private fun SafeLockScreen(prefs: SharedPreferences, onUnlocked: () -> Unit) {
         nowMs = System.currentTimeMillis()
     }
 
-    fun submit() {
+    fun submit(attempt: String) {
         if (System.currentTimeMillis() < cooldownUntilMs) return
         if (SecurityHelper.verifyPin(prefs, attempt)) {
             prefs.edit().remove("safe_lock_failures").remove("safe_lock_cooldown_until").apply()
@@ -481,7 +462,6 @@ private fun SafeLockScreen(prefs: SharedPreferences, onUnlocked: () -> Unit) {
         }
         failures += 1
         showError = true
-        attempt = ""
         if (failures >= 5) {
             failures = 0
             cooldownUntilMs = System.currentTimeMillis() + 30_000L
@@ -492,53 +472,31 @@ private fun SafeLockScreen(prefs: SharedPreferences, onUnlocked: () -> Unit) {
             .apply()
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(PageGround)
-            .safeDrawingPadding(),
-        contentAlignment = Alignment.Center
+            .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
     ) {
-        Column(
-            modifier = Modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(NavySurface),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.Lock, contentDescription = null, tint = ElectricBlueBright, modifier = Modifier.size(32.dp))
-            }
-            Text("SafeLock", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = com.habittracker.app.theme.PrimaryText)
-            Text("Enter your 4-digit PIN to unlock HabitTracker", fontSize = 13.sp, color = MutedText)
-            OutlinedTextField(
-                value = attempt,
-                onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) attempt = it },
-                label = { Text("4-digit PIN") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { submit() }),
-                modifier = Modifier.width(180.dp)
-            )
-            if (isCoolingDown) {
-                val secs = (cooldownUntilMs - nowMs + 999L) / 1000L
-                Text("Too many attempts. Try again in ${secs}s", fontSize = 12.sp, color = com.habittracker.app.theme.NegativeRed)
-            } else if (showError) {
-                Text("Incorrect PIN", fontSize = 12.sp, color = com.habittracker.app.theme.NegativeRed)
-            }
-            Button(
-                onClick = { submit() },
-                enabled = !isCoolingDown && attempt.length == 4,
-                colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
-                shape = CircleShape
-            ) {
-                Text("Unlock", color = CobaltLabel)
-            }
-        }
+        IconTile(Icons.Rounded.Lock, CobaltBlue, 64.dp)
+        Spacer(Modifier.height(8.dp))
+        Text("Enter your PIN", style = AppType.Heading, color = PrimaryText)
+        val secondsLeft = (cooldownUntilMs - nowMs + 999L) / 1000L
+        Text(
+            text = when {
+                isCoolingDown -> "Too many wrong tries. Try again in $secondsLeft s."
+                showError -> "That PIN is wrong. Try again."
+                else -> "HabitTracker is locked"
+            },
+            style = AppType.Label,
+            color = if (isCoolingDown || showError) NegativeRed else SecondaryText,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+        )
+        Spacer(Modifier.height(20.dp))
+        PinPad(onComplete = { submit(it) }, enabled = !isCoolingDown, onDigit = { showError = false })
     }
 }

@@ -1,73 +1,39 @@
 package com.habittracker.app.ui.today
 
-import androidx.compose.ui.graphics.compositeOver
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.NonCancellable
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.runtime.rememberUpdatedState
 import android.content.Context
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import android.content.SharedPreferences
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.EditNote
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.SwipeRight
-import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.EventAvailable
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.SwipeRight
+import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -75,55 +41,61 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.habittracker.app.analytics.FirebaseAnalyticsHelper
 import com.habittracker.app.data.Habit
 import com.habittracker.app.data.HabitDao
 import com.habittracker.app.data.HabitLog
 import com.habittracker.app.data.HabitType
 import com.habittracker.app.data.LocalJsonStore
+import com.habittracker.app.domain.CompletionTally
+import com.habittracker.app.domain.HabitAmount
+import com.habittracker.app.domain.HabitHistory
 import com.habittracker.app.domain.StreakCalculator
 import com.habittracker.app.notifications.ReminderScheduler
+import com.habittracker.app.theme.AppType
 import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
-import com.habittracker.app.theme.CobaltLabel
-import com.habittracker.app.theme.Hairline
-import com.habittracker.app.theme.InverseText
 import com.habittracker.app.theme.MutedText
-import com.habittracker.app.theme.NavySurface
-import com.habittracker.app.theme.NavyTrack
-import com.habittracker.app.theme.NegativeRed
 import com.habittracker.app.theme.PageGround
+import com.habittracker.app.theme.PositiveGreen
 import com.habittracker.app.theme.PrimaryText
-import com.habittracker.app.theme.ReverseBevel
 import com.habittracker.app.theme.SecondaryText
-import com.habittracker.app.theme.WellBrush
-import com.habittracker.app.ui.components.AllDoneCelebrationIllustration
-import com.habittracker.app.ui.components.AppMotion
-import com.habittracker.app.ui.components.CompletionCircle
-import com.habittracker.app.ui.components.EmptyHabitsIllustration
-import com.habittracker.app.ui.components.HabitIconResolver
-import com.habittracker.app.ui.components.HairlineDivider
-import com.habittracker.app.ui.components.InverseBadge
-import com.habittracker.app.ui.components.pressScaleClickable
-import com.habittracker.app.ui.components.rememberReducedMotion
-import kotlinx.coroutines.launch
+import com.habittracker.app.ui.components.AppCard
+import com.habittracker.app.ui.components.AppDialog
+import com.habittracker.app.ui.components.AppIconButton
+import com.habittracker.app.ui.components.AppTextField
+import com.habittracker.app.ui.components.ControlShape
+import com.habittracker.app.ui.components.EmptyState
+import com.habittracker.app.ui.components.PrimaryButton
+import com.habittracker.app.ui.components.ProgressBar
+import com.habittracker.app.ui.components.QuietButton
+import com.habittracker.app.ui.components.ScreenHeader
+import com.habittracker.app.ui.components.ScreenPadding
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.roundToInt
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 enum class StatusFilter(val label: String) {
     ALL("All"),
-    MET("Met"),
-    UNMET("Unmet")
+    MET("Done"),
+    UNMET("To do")
 }
 
 enum class TimeFilter(val key: String, val label: String) {
@@ -134,9 +106,10 @@ enum class TimeFilter(val key: String, val label: String) {
     EVENING("evening", "Evening")
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+
 @Composable
 fun TodayScreen(
+    history: HabitHistory,
     habitDao: HabitDao,
     syncService: com.habittracker.app.service.SupabaseSyncService? = null,
     isSubscribed: Boolean = false,
@@ -151,11 +124,18 @@ fun TodayScreen(
         context.getSharedPreferences("habit_tracker_prefs", Context.MODE_PRIVATE)
     }
 
-    var selectedDate by remember { mutableStateOf(LocalDate.now()) }
+    val today = history.today
+    var selectedDate by remember { mutableStateOf(today) }
+    var lastToday by remember { mutableStateOf(today) }
+    // A new day has started: follow it, unless the user is looking at another day
+    LaunchedEffect(today) {
+        if (selectedDate == lastToday) selectedDate = today
+        lastToday = today
+    }
     var selectedStatus by remember { mutableStateOf(StatusFilter.ALL) }
     var selectedTime by remember { mutableStateOf(TimeFilter.ALL) }
     var selectedGroup by remember { mutableStateOf("All") }
-    var showFilterMenu by remember { mutableStateOf(false) }
+    var showFilters by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showFocusTimer by remember { mutableStateOf(false) }
@@ -165,15 +145,8 @@ fun TodayScreen(
     var memoPromptTarget by remember { mutableStateOf<Pair<Habit, HabitLog>?>(null) }
     var memoText by remember { mutableStateOf("") }
 
-    val activeHabits by habitDao.getActiveHabits().collectAsState(initial = emptyList())
-    val allLogs by habitDao.getAllLogs().collectAsState(initial = emptyList())
+    val activeHabits = history.habits
     val selectedDateString = selectedDate.toString()
-    val dailyLogs = remember(allLogs, selectedDateString) {
-        allLogs.filter { it.dateString == selectedDateString }
-    }
-    val logsByHabit = remember(allLogs) {
-        allLogs.groupBy { it.habitId }
-    }
 
     fun isHabitMet(habit: Habit, log: HabitLog?): Boolean {
         return if (habit.habitType == HabitType.QUIT) {
@@ -210,7 +183,7 @@ fun TodayScreen(
                 habit.tags.lowercase().contains(q)
             if (!matchesText) return@filter false
         }
-        val log = dailyLogs.find { it.habitId == habit.id }
+        val log = history.log(habit, selectedDateString)
         val met = isHabitMet(habit, log)
         when (selectedStatus) {
             StatusFilter.ALL -> true
@@ -219,15 +192,22 @@ fun TodayScreen(
         }
     }
 
-    // Skipped habits are neutral: they count neither as done nor as remaining.
-    val countedHabits = dateScheduledHabits.filter { habit ->
-        dailyLogs.none { it.habitId == habit.id && it.isSkipped }
-    }
-    val completedCount = countedHabits.count { habit ->
-        isHabitMet(habit, dailyLogs.find { it.habitId == habit.id })
+    // Counted like everywhere else: skipped habits and spare "times a week" days are left out.
+    // Nothing is due yet on a future day, so there the planned habits are counted.
+    val dayTally = remember(history, selectedDate) {
+        if (selectedDate.isAfter(today)) CompletionTally(0, dateScheduledHabits.size)
+        else CompletionTally.of(history.days, listOf(selectedDate))
     }
 
-    val checkInMethod = prefs.getString("check_in_method", "tap") ?: "tap"
+    // Observed, because the first-run prompt changes it while this screen is already showing
+    var checkInMethod by remember { mutableStateOf(prefs.getString("check_in_method", "tap") ?: "tap") }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { changed, key ->
+            if (key == "check_in_method") checkInMethod = changed.getString(key, "tap") ?: "tap"
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
 
     /**
      * Applies [change] to the stored log for [habit] on [dateString], then saves and syncs it.
@@ -283,7 +263,7 @@ fun TodayScreen(
                 val progress = when {
                     log.isCompleted -> 0
                     completeWhole -> target
-                    else -> minOf(target, log.progressValue + 1)
+                    else -> minOf(target, log.progressValue + HabitAmount.step(habit.unit))
                 }
                 log.copy(
                     isCompleted = progress >= target,
@@ -305,752 +285,168 @@ fun TodayScreen(
         }
     }
 
-    val filterSummary = buildString {
-        if (selectedStatus == StatusFilter.ALL && selectedTime == TimeFilter.ALL) {
-            append("All")
-        } else {
-            val parts = mutableListOf<String>()
-            if (selectedStatus != StatusFilter.ALL) parts.add(selectedStatus.label)
-            if (selectedTime != TimeFilter.ALL) parts.add(selectedTime.label)
-            append(parts.joinToString(" · "))
-        }
+    fun progressOn(date: LocalDate): Float = CompletionTally.of(history.days, listOf(date)).rate.toFloat()
+
+    val hasFilters = selectedStatus != StatusFilter.ALL || selectedTime != TimeFilter.ALL || selectedGroup != "All"
+    fun clearFilters() {
+        selectedStatus = StatusFilter.ALL
+        selectedTime = TimeFilter.ALL
+        selectedGroup = "All"
+        searchQuery = ""
+        showSearchBar = false
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(PageGround)
-    ) {
-        // Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Left: Horizontal Filter Button & Popover (Status above Time, horizontal rows)
-            Box {
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(if (selectedStatus != StatusFilter.ALL || selectedTime != TimeFilter.ALL) CobaltBlue.copy(alpha = 0.12f) else CardSurface)
-                        .border(
-                            1.dp,
-                            if (selectedStatus != StatusFilter.ALL || selectedTime != TimeFilter.ALL) CobaltBlue.copy(alpha = 0.4f) else Hairline,
-                            CircleShape
-                        )
-                        .clickable { showFilterMenu = true }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FilterList,
-                        contentDescription = "Filter",
-                        tint = CobaltBlue,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = filterSummary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = PrimaryText,
-                        maxLines = 1
-                    )
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = MutedText,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-
-                DropdownMenu(
-                    expanded = showFilterMenu,
-                    onDismissRequest = { showFilterMenu = false },
-                    modifier = Modifier.background(PageGround)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .widthIn(min = 260.dp, max = 330.dp)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // Status Filters (ABOVE, Horizontal)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "Status",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MutedText
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(StatusFilter.MET, StatusFilter.UNMET, StatusFilter.ALL).forEach { status ->
-                                    val isSel = selectedStatus == status
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(if (isSel) CobaltBlue else CardSurface)
-                                            .border(1.dp, if (isSel) CobaltBlue else Hairline, CircleShape)
-                                            .clickable { selectedStatus = status }
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = status.label,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = if (isSel) CobaltLabel else PrimaryText
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        HairlineDivider()
-
-                        // Time Filters (BELOW, Horizontal)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "Time",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MutedText
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                TimeFilter.entries.forEach { tf ->
-                                    val isSel = selectedTime == tf
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(if (isSel) CobaltBlue else CardSurface)
-                                            .border(1.dp, if (isSel) CobaltBlue else Hairline, CircleShape)
-                                            .clickable { selectedTime = tf }
-                                            .padding(horizontal = 11.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = tf.label,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = if (isSel) CobaltLabel else PrimaryText
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Center: Today Title + Selected Date + Count
-            val isTodaySelected = selectedDate == LocalDate.now()
-            val selectedDateLabel = remember(selectedDate) {
-                selectedDate.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault()))
-            }
-            Column(
-                modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = if (isTodaySelected) "Today" else selectedDateLabel,
-                    fontSize = if (isTodaySelected) 20.sp else 17.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = PrimaryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (isTodaySelected) "$selectedDateLabel · $completedCount/${countedHabits.size}" else "$completedCount/${countedHabits.size} met",
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = CobaltBlue,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            // Right: Search, Focus Timer & Add Habit Buttons
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(if (showSearchBar || searchQuery.isNotBlank()) CobaltBlue.copy(alpha = 0.14f) else CardSurface)
-                        .clickable {
-                            showSearchBar = !showSearchBar
-                            if (!showSearchBar) searchQuery = ""
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search Habits",
-                        tint = CobaltBlue,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(CardSurface)
-                        .clickable {
-                            focusTimerHabit = null
-                            showFocusTimer = true
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Timer,
-                        contentDescription = "Focus Timer",
-                        tint = CobaltBlue,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(CardSurface)
-                        .clickable { onOpenAdd() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "Add",
-                        tint = CobaltBlue,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-            }
-        }
-
-        AnimatedVisibility(visible = showSearchBar) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search habits, groups or #tags...", fontSize = 13.sp, color = MutedText) },
-                leadingIcon = {
-                    Icon(Icons.Default.Search, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(16.dp))
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Clear",
-                            tint = MutedText,
-                            modifier = Modifier.size(16.dp).clickable { searchQuery = "" }
-                        )
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
+    Column(modifier = Modifier.fillMaxSize().background(PageGround)) {
+        ScreenHeader(
+            title = when (selectedDate) {
+                today -> "Today"
+                today.minusDays(1) -> "Yesterday"
+                today.plusDays(1) -> "Tomorrow"
+                else -> selectedDate.format(DateTimeFormatter.ofPattern("EEEE", Locale.getDefault()))
+            },
+            subtitle = selectedDate.format(
+                DateTimeFormatter.ofPattern(if (selectedDate.year == today.year) "MMMM d" else "MMMM d, yyyy", Locale.getDefault())
             )
+        ) {
+            if (selectedDate != today) {
+                AppIconButton(Icons.Rounded.Today, "Back to today", onClick = { selectedDate = today }, tint = CobaltBlue)
+            }
+            AppIconButton(Icons.Outlined.Timer, "Focus timer", onClick = {
+                focusTimerHabit = null
+                showFocusTimer = true
+            })
+            AppIconButton(Icons.Rounded.Search, "Search habits", active = showSearchBar, onClick = {
+                showSearchBar = !showSearchBar
+                if (!showSearchBar) searchQuery = ""
+            })
+            AppIconButton(Icons.Rounded.Tune, "Filter habits", active = showFilters || hasFilters, onClick = {
+                showFilters = !showFilters
+            })
         }
 
-        // 7-day Horizontal Week Strip
         WeekStrip(
             selectedDate = selectedDate,
+            today = today,
+            progressOn = ::progressOn,
             onDateSelected = { selectedDate = it }
         )
 
-        // Group Filter Bar (shown when multiple groups exist)
-        if (availableGroups.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+        Reveal(visible = showSearchBar) {
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            Box(
+                Modifier
+                    .padding(horizontal = ScreenPadding)
+                    .padding(top = 10.dp)
+                    .clip(ControlShape)
+                    .background(CardSurface)
             ) {
-                availableGroups.forEach { grp ->
-                    val isSel = selectedGroup == grp
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (isSel) CobaltBlue else CardSurface)
-                            .border(1.dp, if (isSel) CobaltBlue else Hairline, CircleShape)
-                            .clickable { selectedGroup = grp }
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = grp,
-                            fontSize = 12.sp,
-                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (isSel) CobaltLabel else PrimaryText
-                        )
+                AppTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = "Search habits",
+                    showsLabel = false,
+                    placeholder = "Name, group or tag",
+                    leadingIcon = Icons.Rounded.Search,
+                    background = CardSurface,
+                    modifier = Modifier.focusRequester(focus),
+                    trailing = if (searchQuery.isEmpty()) null else {
+                        { AppIconButton(Icons.Rounded.Close, "Clear search", { searchQuery = "" }, tint = MutedText) }
                     }
-                }
-            }
-        }
-
-        if (checkInMethod == "swipe" && scheduledHabits.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(Icons.Default.SwipeRight, contentDescription = null, tint = MutedText, modifier = Modifier.size(13.dp))
-                Text(
-                    text = "Swipe a habit card to check in · Tap to edit",
-                    fontSize = 11.sp,
-                    color = MutedText
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-
-        val isAllClear = countedHabits.isNotEmpty() &&
-            completedCount == countedHabits.size &&
-            !selectedDate.isAfter(LocalDate.now())
-        val reducedMotion = rememberReducedMotion()
-        AnimatedVisibility(
-            visible = isAllClear && scheduledHabits.isNotEmpty(),
-            enter = if (reducedMotion) fadeIn(tween(150)) else (fadeIn(tween(220, easing = AppMotion.UiEaseOut)) + scaleIn(initialScale = 0.95f, animationSpec = tween(220, easing = AppMotion.UiEaseOut))),
-            exit = if (reducedMotion) fadeOut(tween(150)) else (fadeOut(tween(160)) + scaleOut(targetScale = 0.96f, animationSpec = tween(160)))
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(NavySurface)
-                    .border(1.dp, NavyTrack, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                AllDoneCelebrationIllustration(size = 44.dp)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (selectedDate == LocalDate.now()) "All clear for today!" else "All clear for this day!",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = InverseText
-                    )
-                    Text(
-                        text = "$completedCount of ${countedHabits.size} habits completed cleanly.",
-                        fontSize = 12.sp,
-                        color = InverseText.copy(alpha = 0.8f)
-                    )
-                }
-            }
+        Reveal(visible = showFilters) {
+            FilterPanel(
+                status = selectedStatus,
+                onStatus = { selectedStatus = it },
+                time = selectedTime,
+                onTime = { selectedTime = it },
+                groups = availableGroups,
+                group = selectedGroup,
+                onGroup = { selectedGroup = it },
+                hasFilters = hasFilters,
+                onClear = { clearFilters() }
+            )
         }
 
-        // Habit List
         if (scheduledHabits.isEmpty()) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = 60.dp),
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 72.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    EmptyHabitsIllustration(size = 116.dp)
-                    Spacer(modifier = Modifier.height(10.dp))
-                    val (emptyTitle, emptyHint) = when {
-                        activeHabits.isEmpty() -> "No habits yet" to "Tap + to add your first habit"
-                        dateScheduledHabits.isEmpty() -> "Nothing scheduled" to "No habits are due on this day"
-                        else -> "No habits match" to "Adjust your search or filters"
-                    }
-                    Text(emptyTitle, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = SecondaryText)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(emptyHint, fontSize = 13.sp, color = MutedText)
+                when {
+                    activeHabits.isEmpty() -> EmptyState(
+                        icon = Icons.Rounded.CheckCircle,
+                        title = "Start your first habit",
+                        message = "Pick one from the list or make your own. Small and daily works best.",
+                        actionLabel = "Add a habit",
+                        onAction = onOpenAdd
+                    )
+                    dateScheduledHabits.isEmpty() -> EmptyState(
+                        icon = Icons.Rounded.EventAvailable,
+                        title = "Nothing planned",
+                        message = "None of your habits are due on this day."
+                    )
+                    else -> EmptyState(
+                        icon = Icons.Rounded.SearchOff,
+                        title = "No matching habits",
+                        message = "No habit on this day fits your search or filters.",
+                        actionLabel = "Clear filters",
+                        onAction = { clearFilters() }
+                    )
                 }
             }
         } else {
+            val sections = TimeFilter.entries
+                .filter { it != TimeFilter.ALL }
+                .map { slot -> slot to scheduledHabits.filter { it.timeSlot() == slot } }
+                .filter { it.second.isNotEmpty() }
             LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxSize(),
+                // Room at the end, so the add button never covers the last habit
+                contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 14.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(scheduledHabits, key = { it.id }) { habit ->
-                    val log = dailyLogs.find { it.habitId == habit.id }
-                    val isQuit = habit.habitType == HabitType.QUIT
-                    val isDone = !isQuit && log?.isCompleted == true
-                    val isSlip = isQuit && log?.isSlip == true
-                    val isSkipped = !isQuit && log?.isSkipped == true
-                    val isCleanQuit = isQuit && !isSlip
-                    val habitLogs = logsByHabit[habit.id].orEmpty()
-                    val streak = StreakCalculator.calculateStreak(habit, selectedDate, habitLogs)
-                    val target = maxOf(1, habit.targetValue)
-                    val currentProgress = if (isDone) target else (log?.progressValue ?: 0)
-                    val onSwipeCheckIn by rememberUpdatedState { toggleHabitCompletion(habit, completeWhole = true) }
-
-                    var dragOffsetX by remember(habit.id, selectedDateString) { mutableFloatStateOf(0f) }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                    ) {
-                        if (dragOffsetX != 0f) {
-                            Box(
-                                modifier = Modifier
-                                    .matchParentSize()
-                                    .background(if (isQuit) NegativeRed else CobaltBlue)
-                                    .padding(horizontal = 16.dp),
-                                contentAlignment = if (dragOffsetX >= 0f) Alignment.CenterStart else Alignment.CenterEnd
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isQuit) Icons.Default.Close else Icons.Default.Check,
-                                        contentDescription = null,
-                                        tint = CobaltLabel,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = when {
-                                            isQuit && isSlip -> "Clear Slip"
-                                            isQuit -> "Log Slip"
-                                            isDone -> "Undo"
-                                            else -> "Check In"
-                                        },
-                                        color = CobaltLabel,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
+                item(key = "progress") {
+                    DayProgress(dayTally.done, dayTally.scheduled, isToday = selectedDate == today, isFuture = selectedDate.isAfter(today))
+                }
+                if (checkInMethod == "swipe" && history.logs.size < 3) {
+                    item(key = "hint") {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.SwipeRight, contentDescription = null, tint = MutedText, modifier = Modifier.size(18.dp))
+                            Text("Swipe a habit to check it in, tap it to edit", style = AppType.Label, color = SecondaryText)
                         }
-
-                        val rowBg by animateColorAsState(
-                            targetValue = when {
-                                // Opaque tints, so the swipe backdrop never shows through the card
-                                isSlip -> NegativeRed.copy(alpha = 0.08f).compositeOver(PageGround)
-                                isDone || isCleanQuit -> CobaltBlue.copy(alpha = 0.07f).compositeOver(PageGround)
-                                else -> CardSurface
-                            },
-                            animationSpec = tween(durationMillis = AppMotion.STANDARD_MS, easing = AppMotion.UiEaseOut),
-                            label = "rowBg"
+                    }
+                }
+                sections.forEach { (slot, habits) ->
+                    if (sections.size > 1) {
+                        item(key = "section-${slot.key}") {
+                            Text(
+                                text = slot.label,
+                                style = AppType.Section,
+                                color = PrimaryText,
+                                modifier = Modifier.padding(top = 8.dp).semantics { heading() }
+                            )
+                        }
+                    }
+                    items(habits, key = { it.id }) { habit ->
+                        HabitCard(
+                            habit = habit,
+                            log = history.log(habit, selectedDateString),
+                            streak = remember(history, habit, selectedDate) { StreakCalculator.calculateStreak(history.daysOf(habit), selectedDate) },
+                            dateKey = selectedDateString,
+                            swipeMode = checkInMethod == "swipe",
+                            canSkip = isSubscribed,
+                            actions = HabitCardActions(
+                                onCheckIn = { toggleHabitCompletion(habit) },
+                                onCompleteAll = { toggleHabitCompletion(habit, completeWhole = true) },
+                                onToggleSkip = { toggleSkipHabit(habit) },
+                                onOpenDetails = { inspectingHabit = habit },
+                                onEdit = { editingHabit = habit }
+                            )
                         )
-
-                        Row(
-                            modifier = Modifier
-                                .offset { IntOffset(dragOffsetX.roundToInt(), 0) }
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(rowBg)
-                                .animateContentSize(animationSpec = tween(durationMillis = AppMotion.STANDARD_MS, easing = AppMotion.UiEaseOut))
-                                .pointerInput(habit.id, selectedDateString) {
-                                    val maxDrag = 120.dp.toPx()
-                                    val threshold = 52.dp.toPx()
-                                    detectHorizontalDragGestures(
-                                        onHorizontalDrag = { change, dragAmount ->
-                                            change.consume()
-                                            dragOffsetX = (dragOffsetX + dragAmount).coerceIn(-maxDrag, maxDrag)
-                                        },
-                                        onDragEnd = {
-                                            if (kotlin.math.abs(dragOffsetX) >= threshold) onSwipeCheckIn()
-                                            dragOffsetX = 0f
-                                        },
-                                        onDragCancel = { dragOffsetX = 0f }
-                                    )
-                                }
-                                .then(
-                                    if (checkInMethod == "swipe") {
-                                        Modifier.pressScaleClickable(pressedScale = 0.985f) { editingHabit = habit }
-                                    } else {
-                                        Modifier.pressScaleClickable(pressedScale = 0.985f) {
-                                            toggleHabitCompletion(habit)
-                                        }
-                                    }
-                                )
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Left: Icon / Emoji Badge
-                            val emojiStr = HabitIconResolver.customEmoji(habit.customIcon)
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .then(
-                                        when {
-                                            isSlip -> Modifier
-                                                .background(NegativeRed.copy(alpha = 0.12f))
-                                                .border(1.dp, NegativeRed.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                                            isDone || isCleanQuit -> Modifier
-                                                .background(CobaltBlue.copy(alpha = 0.12f))
-                                                .border(1.dp, CobaltBlue.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
-                                            else -> Modifier
-                                                .background(WellBrush)
-                                                .border(1.dp, ReverseBevel, RoundedCornerShape(10.dp))
-                                        }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (emojiStr != null) {
-                                    Text(emojiStr, fontSize = 19.sp)
-                                } else {
-                                    Icon(
-                                        imageVector = HabitIconResolver.iconFor(habit),
-                                        contentDescription = null,
-                                        tint = when {
-                                            isSlip -> NegativeRed
-                                            isDone || isCleanQuit -> CobaltBlue
-                                            else -> SecondaryText
-                                        },
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-
-                            // Center: Title + Optional Description + Metadata Pills
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(horizontal = 12.dp)
-                            ) {
-                                Text(
-                                    text = habit.title,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = PrimaryText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (habit.description.isNotBlank()) {
-                                    Text(
-                                        text = habit.description,
-                                        fontSize = 11.sp,
-                                        color = MutedText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(3.dp))
-                                FlowRow(
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    if (isQuit) {
-                                        InverseBadge("QUIT")
-                                        if (isSlip) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(NegativeRed.copy(alpha = 0.12f))
-                                                    .border(1.dp, NegativeRed.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                                            ) {
-                                                Text(
-                                                    text = "Slipped",
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = NegativeRed
-                                                )
-                                            }
-                                        } else {
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(CobaltBlue.copy(alpha = 0.1f))
-                                                    .border(1.dp, CobaltBlue.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                                            ) {
-                                                Text(
-                                                    text = "Clean · 1/1",
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = CobaltBlue
-                                                )
-                                            }
-                                        }
-                                    } else if (isSkipped) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(PageGround)
-                                                .border(1.dp, Hairline, RoundedCornerShape(8.dp))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text("Skipped", fontSize = 10.sp, fontWeight = FontWeight.Medium, color = MutedText)
-                                        }
-                                    } else {
-                                        val progressLabel = if (target > 1) {
-                                            "$currentProgress/$target ${habit.unit}"
-                                        } else {
-                                            if (isDone) "1/1" else "0/1"
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(if (isDone) CobaltBlue.copy(alpha = 0.1f) else PageGround)
-                                                .border(1.dp, if (isDone) CobaltBlue.copy(alpha = 0.3f) else Hairline, RoundedCornerShape(8.dp))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                text = progressLabel,
-                                                fontSize = 11.sp,
-                                                fontFamily = FontFamily.Monospace,
-                                                color = if (isDone) CobaltBlue else MutedText
-                                            )
-                                        }
-                                    }
-
-                                    if (habit.groupName.isNotBlank() && habit.groupName != "General") {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(PageGround)
-                                                .border(1.dp, Hairline, RoundedCornerShape(8.dp))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(habit.groupName, fontSize = 10.sp, color = SecondaryText)
-                                        }
-                                    }
-
-                                    habit.getTagList().forEach { tag ->
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(CobaltBlue.copy(alpha = 0.08f))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text("#$tag", fontSize = 10.sp, color = CobaltBlue, fontWeight = FontWeight.Medium)
-                                        }
-                                    }
-
-                                    if (habit.timeRange != "anytime" && habit.timeRange.isNotBlank()) {
-                                        val trLabel = habit.timeRange.replaceFirstChar { it.uppercase() }
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(PageGround)
-                                                .border(1.dp, Hairline, RoundedCornerShape(8.dp))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(trLabel, fontSize = 10.sp, color = MutedText)
-                                        }
-                                    }
-
-                                    val reminderSlots = habit.getReminderSlots()
-                                    if (reminderSlots.isNotEmpty()) {
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(PageGround)
-                                                .border(1.dp, Hairline, RoundedCornerShape(8.dp))
-                                                .clickable { editingHabit = habit }
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = if (reminderSlots.size > 1) Icons.Default.NotificationsActive else Icons.Default.Notifications,
-                                                contentDescription = "Reminder",
-                                                tint = CobaltBlue,
-                                                modifier = Modifier.size(11.dp)
-                                            )
-                                            Spacer(modifier = Modifier.size(3.dp))
-                                            val firstSlot = reminderSlots.first()
-                                            val label = String.format(
-                                                Locale.getDefault(),
-                                                "%02d:%02d",
-                                                firstSlot.hour,
-                                                firstSlot.minute
-                                            ) + if (reminderSlots.size > 1) " · ${reminderSlots.size}×" else ""
-                                            Text(
-                                                text = label,
-                                                fontSize = 10.sp,
-                                                fontFamily = FontFamily.Monospace,
-                                                color = SecondaryText
-                                            )
-                                        }
-                                    }
-
-                                    if (!isQuit && !isDone) {
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(PageGround)
-                                                .border(1.dp, Hairline, RoundedCornerShape(8.dp))
-                                                .clickable { toggleSkipHabit(habit) }
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Icon(Icons.Default.SkipNext, contentDescription = null, tint = MutedText, modifier = Modifier.size(11.dp))
-                                            Text(
-                                                text = if (isSkipped) "Unskip" else if (isSubscribed) "Skip" else "Skip · Pro",
-                                                fontSize = 10.sp,
-                                                color = MutedText
-                                            )
-                                        }
-                                    }
-
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(PageGround)
-                                            .border(1.dp, Hairline, RoundedCornerShape(8.dp))
-                                            .clickable { inspectingHabit = habit }
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Icon(Icons.Default.BarChart, contentDescription = "Insights", tint = CobaltBlue, modifier = Modifier.size(11.dp))
-                                        Text("Insights", fontSize = 10.sp, color = SecondaryText)
-                                    }
-
-                                    if (!log?.memo.isNullOrBlank()) {
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(PageGround)
-                                                .border(1.dp, Hairline, RoundedCornerShape(8.dp))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            Icon(Icons.Default.EditNote, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(11.dp))
-                                            Text(log!!.memo, fontSize = 10.sp, color = SecondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Right: Streak + Completion Circle
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = if (streak > 0) "${streak}d" else " ",
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = when {
-                                        isSlip -> NegativeRed
-                                        isDone || isCleanQuit -> CobaltBlue
-                                        else -> MutedText
-                                    }
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                CompletionCircle(
-                                    isCompleted = isDone,
-                                    isQuit = isQuit,
-                                    isSlip = isSlip,
-                                    onClick = { toggleHabitCompletion(habit) }
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -1079,40 +475,29 @@ fun TodayScreen(
     }
 
     memoPromptTarget?.let { (habit, log) ->
-        AlertDialog(
-            onDismissRequest = { memoPromptTarget = null },
-            containerColor = PageGround,
-            title = {
-                Text("Memo · ${habit.title}", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = PrimaryText)
-            },
-            text = {
-                OutlinedTextField(
-                    value = memoText,
-                    onValueChange = { memoText = it },
-                    label = { Text("Note after completion (optional)") },
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val note = memoText.trim()
-                        updateLog(habit, log.dateString) { it.copy(memo = note) }
-                        memoPromptTarget = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
-                    shape = CircleShape
-                ) {
-                    Text("Save Note", color = CobaltLabel)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { memoPromptTarget = null }) {
-                    Text("Skip", color = MutedText)
-                }
+        AppDialog(
+            title = "Add a note?",
+            message = habit.title,
+            onDismiss = { memoPromptTarget = null },
+            buttons = {
+                PrimaryButton("Save note", onClick = {
+                    val note = memoText.trim()
+                    updateLog(habit, log.dateString) { it.copy(memo = note) }
+                    memoPromptTarget = null
+                })
+                QuietButton("Not now", onClick = { memoPromptTarget = null }, color = SecondaryText)
             }
-        )
+        ) {
+            AppTextField(
+                value = memoText,
+                onValueChange = { memoText = it },
+                label = "Note",
+                showsLabel = false,
+                placeholder = "How did it go?",
+                singleLine = false,
+                minHeight = 96.dp
+            )
+        }
     }
 
     if (showFocusTimer) {
@@ -1140,11 +525,11 @@ fun TodayScreen(
     inspectingHabit?.let { detailHabit ->
         HabitDetailDialog(
             habit = detailHabit,
-            logs = logsByHabit[detailHabit.id].orEmpty(),
+            logs = history.logsOf(detailHabit),
             selectedDate = selectedDate,
             onSaveMemo = { noteText ->
                 // Nothing to store: don't leave an empty log behind
-                val hasLog = dailyLogs.any { it.habitId == detailHabit.id }
+                val hasLog = history.log(detailHabit, selectedDateString) != null
                 if (noteText.isNotEmpty() || hasLog) {
                     updateLog(detailHabit, selectedDateString) { it.copy(memo = noteText) }
                 }
@@ -1158,5 +543,75 @@ fun TodayScreen(
             },
             onDismiss = { inspectingHabit = null }
         )
+    }
+}
+
+private fun Habit.timeSlot(): TimeFilter =
+    TimeFilter.entries.firstOrNull { it != TimeFilter.ALL && it.key == timeRange.lowercase() } ?: TimeFilter.ANYTIME
+
+@Composable
+private fun DayProgress(done: Int, total: Int, isToday: Boolean, isFuture: Boolean) {
+    val allDone = total > 0 && done == total && !isFuture
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp).semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (allDone) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = PositiveGreen, modifier = Modifier.size(20.dp))
+            }
+            Text(
+                text = when {
+                    total == 0 -> if (isToday) "Nothing due today" else "Nothing due"
+                    allDone -> if (isToday) "All done for today" else "All done"
+                    else -> "$done of $total done"
+                },
+                style = AppType.LabelStrong,
+                color = if (allDone) PositiveGreen else SecondaryText
+            )
+        }
+        ProgressBar(
+            progress = if (total == 0) 0f else done.toFloat() / total,
+            color = if (allDone) PositiveGreen else CobaltBlue
+        )
+    }
+}
+
+@Composable
+private fun FilterPanel(
+    status: StatusFilter,
+    onStatus: (StatusFilter) -> Unit,
+    time: TimeFilter,
+    onTime: (TimeFilter) -> Unit,
+    groups: List<String>,
+    group: String,
+    onGroup: (String) -> Unit,
+    hasFilters: Boolean,
+    onClear: () -> Unit
+) {
+    AppCard(
+        modifier = Modifier.padding(horizontal = ScreenPadding).padding(top = 10.dp),
+        padding = 0.dp
+    ) {
+        Spacer(Modifier.height(8.dp))
+        FilterRow("Status", StatusFilter.entries, status, { it.label }, onStatus)
+        FilterRow("Time of day", TimeFilter.entries, time, { it.label }, onTime)
+        if (groups.isNotEmpty()) FilterRow("Group", groups, group, { it }, onGroup)
+        if (hasFilters) QuietButton("Clear filters", onClick = onClear) else Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun <T> FilterRow(title: String, options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+    Text(
+        text = title,
+        style = AppType.LabelStrong,
+        color = SecondaryText,
+        modifier = Modifier.padding(start = 16.dp, top = 6.dp)
+    )
+    ChipStrip {
+        options.forEach { option ->
+            FormChip(label(option), selected = option == selected, onClick = { onSelect(option) })
+        }
     }
 }

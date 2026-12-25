@@ -28,7 +28,6 @@ final class SafeLockWindow {
 struct SafeLockScreen: View {
     let onUnlocked: () -> Void
 
-    @State private var attempt = ""
     @State private var showError = false
     // Persisted, so restarting the app doesn't reset the attempt limit
     @AppStorage("safeLockFailures") private var failures = 0
@@ -46,55 +45,35 @@ struct SafeLockScreen: View {
     }
 
     private func content(secondsLeft: Int) -> some View {
-        VStack(spacing: 16) {
-            ZStack {
-                Circle()
-                    .fill(Color.navySurface)
-                    .frame(width: 72, height: 72)
-
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 32))
-                    .foregroundStyle(Color.electricBlueBright)
-            }
-            Text("SafeLock")
-                .font(.hostGrotesk(.bold, size: 22))
-                .foregroundStyle(Color.primaryText)
-            Text("Enter your 4-digit PIN to unlock HabitTracker")
-                .font(.hostGrotesk(.regular, size: 13))
-                .foregroundStyle(Color.mutedText)
-            SecureField("4-digit PIN", text: $attempt)
-                .keyboardType(.numberPad)
-                .multilineTextAlignment(.center)
-                .padding(12)
-                .frame(width: 160)
-                .background(Color.cardSurface)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .onChange(of: attempt) { _, newValue in
-                    let digits = String(newValue.filter(\.isNumber).prefix(4))
-                    if digits != newValue { attempt = digits }
+        VStack(spacing: 8) {
+            Spacer()
+            Image(systemName: "lock.fill")
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(Color.cobaltBlue)
+                .frame(width: 64, height: 64)
+                .background(Color.blueTint, in: .circle)
+                .accessibilityHidden(true)
+            Text("Enter your PIN").text(AppType.heading).padding(.top, 8)
+            Group {
+                if secondsLeft > 0 {
+                    Text("Too many tries. Wait \(secondsLeft) seconds.").text(AppType.label, .negativeRed)
+                } else if showError {
+                    Text("That PIN isn't right. Try again.").text(AppType.label, .negativeRed)
+                } else {
+                    Text("HabitTracker is locked").text(AppType.label, .secondaryText)
                 }
-            if secondsLeft > 0 {
-                Text("Too many attempts. Try again in \(secondsLeft)s")
-                    .font(.hostGrotesk(.medium, size: 12))
-                    .foregroundStyle(Color.negativeRed)
-            } else if showError {
-                Text("Incorrect PIN")
-                    .font(.hostGrotesk(.medium, size: 12))
-                    .foregroundStyle(Color.negativeRed)
             }
-            Button("Unlock", action: submit)
-                .font(.hostGrotesk(.semibold, size: 15))
-                .foregroundStyle(Color.cobaltLabel)
-                .padding(.horizontal, 28)
-                .padding(.vertical, 10)
-                .background(Color.cobaltBlue)
-                .clipShape(Capsule())
-                .disabled(secondsLeft > 0 || attempt.count != 4)
+            .monospacedDigit()
+            PinPad(onDigit: { showError = false }, onComplete: submit)
+                .disabled(secondsLeft > 0)
+                .padding(.top, 24)
+            Spacer()
         }
+        .frame(maxWidth: .infinity)
         .padding(24)
     }
 
-    private func submit() {
+    private func submit(_ attempt: String) {
         guard Date.now.timeIntervalSince1970 >= cooldownUntil else { return }
         if SafeLockHelper.verify(attempt: attempt) {
             failures = 0
@@ -102,7 +81,6 @@ struct SafeLockScreen: View {
             onUnlocked()
             return
         }
-        attempt = ""
         showError = true
         failures += 1
         if failures >= 5 {

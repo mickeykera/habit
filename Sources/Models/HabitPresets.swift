@@ -67,8 +67,9 @@ struct HabitPreset: Identifiable, Hashable, Sendable {
     ]
 
     static func symbol(for customIcon: String) -> String? {
-        guard customIcon.hasPrefix("icon:") else { return nil }
-        let key = String(customIcon.dropFirst("icon:".count))
+        let code = HabitIconCode.icon(customIcon)
+        guard code.hasPrefix("icon:") else { return nil }
+        let key = String(code.dropFirst("icon:".count))
         return selectableIcons.first(where: { $0.key == key })?.symbol ?? key
     }
 

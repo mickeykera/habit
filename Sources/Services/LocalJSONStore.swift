@@ -209,11 +209,19 @@ enum LocalJSONStore {
         syncWidgetSnapshot(habits: habits)
     }
 
+    /// Keep in step with `HabitWidgetSnapshot` in the widget.
     private struct WidgetSnapshotPayload: Codable, Sendable {
+        struct Item: Codable, Sendable {
+            let title: String
+            let state: String
+            let color: String
+        }
+
         let dateLabel: String
         let completed: Int
         let total: Int
-        let lines: [String]
+        let items: [Item]
+        let message: String?
     }
 
     /// Stores one snapshot per day for the coming week, so the widget rolls over at midnight
@@ -240,35 +248,35 @@ enum LocalJSONStore {
     private static func widgetSnapshot(for day: Date, habits: [Habit]) -> WidgetSnapshotPayload {
         var completed = 0
         var total = 0
-        var lines: [String] = []
+        var items: [WidgetSnapshotPayload.Item] = []
 
         for habit in habits where habit.isScheduled(on: day) {
             let log = habit.logs.first { Calendar.current.isDate($0.date, inSameDayAs: day) }
-            let mark: String
+            let state: String
             if habit.type == .quit && log?.isSlip == true {
-                mark = "✕"
+                state = "slipped"
                 total += 1
             } else if log?.isSkipped == true {
-                mark = "»" // skipped habits don't count for or against the day
+                state = "skipped" // skipped habits don't count for or against the day
             } else {
                 let isDone = habit.type == .quit || log?.isCompleted == true
-                mark = isDone ? "✓" : "○"
-                total += 1
+                state = isDone ? "done" : "open"
+                // Like in the app, a spare day of a "times a week" habit only counts once it is done
+                let isSpare = !isDone && habit.taskDaysMode == "times_per_week"
+                    && HabitDayEvaluator(habit, today: day).status(on: day) == .notScheduled
+                if !isSpare { total += 1 }
                 if isDone { completed += 1 }
             }
-            if lines.count < 4 { lines.append("\(mark) \(habit.title)") }
+            items.append(.init(title: habit.title, state: state, color: habit.color.rawValue))
         }
-
-        if lines.isEmpty {
-            lines = [habits.isEmpty ? "Tap to add your first habit" : "Nothing scheduled today"]
-        }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "EEE, MMM dd"
+        // What is left to do comes first; the widget shows as many as fit
+        items = items.filter { $0.state == "open" } + items.filter { $0.state != "open" }
         return WidgetSnapshotPayload(
-            dateLabel: formatter.string(from: day),
+            dateLabel: day.written("EEEMMMd"),
             completed: completed,
             total: total,
-            lines: lines
+            items: Array(items.prefix(8)),
+            message: !items.isEmpty ? nil : habits.isEmpty ? "Tap to add your first habit" : "Nothing planned for today"
         )
     }
 

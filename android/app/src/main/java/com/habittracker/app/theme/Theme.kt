@@ -1,84 +1,76 @@
 package com.habittracker.app.theme
 
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.CompositionLocalProvider
 
-// Flat single-color brushes for clean minimal surfaces
-val PaperGroundBrush: Brush = SolidColor(PageGround)
-val CardBrush: Brush = SolidColor(CardSurface)
-val WellBrush: Brush = SolidColor(CardSurface)
-val CobaltEnamelBrush: Brush = SolidColor(CobaltBlue)
-val CharcoalBrush: Brush = SolidColor(InverseSurface)
-val TopLightBevel: Brush = SolidColor(Color.Transparent)
-val ReverseBevel: Brush = SolidColor(Color.Transparent)
-val GoldMedalBrush: Brush = SolidColor(CobaltBlue)
-val SilverMedalBrush: Brush = SolidColor(CardSurface)
-val BronzeMedalBrush: Brush = SolidColor(CardSurface)
-
+/** Every role is set, so no stock Material purple shows up in pickers, menus or switches. */
 private val LightColorScheme = lightColorScheme(
     primary = CobaltBlue,
     onPrimary = CobaltLabel,
-    secondary = NavySurface,
-    onSecondary = InverseText,
-    background = PageGround,
+    primaryContainer = BlueTint,
+    onPrimaryContainer = CobaltBlue,
+    secondary = CobaltBlue,
+    onSecondary = CobaltLabel,
+    secondaryContainer = BlueTint,
+    onSecondaryContainer = CobaltBlue,
+    tertiary = CobaltBlue,
+    onTertiary = CobaltLabel,
+    tertiaryContainer = BlueTint,
+    onTertiaryContainer = CobaltBlue,
+    background = WallpaperTheme.options.first().groundColor,
     onBackground = PrimaryText,
     surface = CardSurface,
     onSurface = PrimaryText,
-    surfaceVariant = CardSurface,
+    surfaceVariant = FieldSurface,
     onSurfaceVariant = SecondaryText,
-    outline = Hairline
+    surfaceTint = CardSurface,
+    surfaceContainerLowest = CardSurface,
+    surfaceContainerLow = CardSurface,
+    surfaceContainer = CardSurface,
+    surfaceContainerHigh = CardSurface,
+    surfaceContainerHighest = FieldSurface,
+    error = NegativeRed,
+    onError = CobaltLabel,
+    errorContainer = RedTint,
+    onErrorContainer = NegativeRed,
+    outline = TrackSurface,
+    outlineVariant = Hairline
 )
 
-val EditorialTypography = Typography(
-    headlineLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Medium,
-        fontSize = 32.sp,
-        color = PrimaryText,
-        letterSpacing = (-0.5).sp
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        color = PrimaryText
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        color = PrimaryText
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        color = SecondaryText
-    ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Medium,
-        fontSize = 13.sp,
-        color = MutedText
-    )
+private val AppTypography = Typography(
+    displayLarge = AppType.Figure,
+    displayMedium = AppType.Figure,
+    displaySmall = AppType.Figure,
+    headlineLarge = AppType.Title,
+    headlineMedium = AppType.Title,
+    headlineSmall = AppType.Heading,
+    titleLarge = AppType.Heading,
+    titleMedium = AppType.Section,
+    titleSmall = AppType.LabelStrong,
+    bodyLarge = AppType.Body,
+    bodyMedium = AppType.Label,
+    bodySmall = AppType.Caption,
+    labelLarge = AppType.Button,
+    labelMedium = AppType.Caption,
+    labelSmall = AppType.Caption
 )
 
 @Composable
-fun HabitTrackerTheme(
-    content: @Composable () -> Unit
-) {
-    MaterialTheme(
-        colorScheme = LightColorScheme,
-        typography = EditorialTypography,
-        content = content
-    )
+fun HabitTrackerTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = LightColorScheme, typography = AppTypography) {
+        CompositionLocalProvider(
+            LocalContentColor provides PrimaryText,
+            LocalTextSelectionColors provides TextSelectionColors(
+                handleColor = CobaltBlue,
+                backgroundColor = CobaltBlue.copy(alpha = 0.22f)
+            ),
+            content = content
+        )
+    }
 }

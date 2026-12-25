@@ -89,34 +89,15 @@ data class Habit(
         return tags.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
 
-    fun isScheduledOnDate(date: LocalDate): Boolean {
-        val start = startDateString.takeIf { it.isNotBlank() }?.let {
-            runCatching { LocalDate.parse(it) }.getOrNull()
-        }
-        if (start != null && date.isBefore(start)) return false
-        val end = endDateString.takeIf { it.isNotBlank() }?.let {
-            runCatching { LocalDate.parse(it) }.getOrNull()
-        }
-        if (end != null && date.isAfter(end)) return false
+    fun isScheduledOnDate(date: LocalDate): Boolean = schedule().includes(date)
 
-        return when (taskDaysMode) {
-            "weekdays" -> {
-                val zeroBasedWeekday = date.dayOfWeek.value % 7
-                val days = getScheduleDayList()
-                days.isEmpty() || days.contains(zeroBasedWeekday)
-            }
-            "month_days" -> {
-                val mDays = getMonthDayList()
-                mDays.isEmpty() || mDays.contains(date.dayOfMonth)
-            }
-            "times_per_week", "everyday" -> true
-            else -> {
-                val zeroBasedWeekday = date.dayOfWeek.value % 7
-                val days = getScheduleDayList()
-                days.isEmpty() || days.contains(zeroBasedWeekday)
-            }
-        }
-    }
+    /** The days this habit is planned for, read once so that many dates can be checked quickly. */
+    fun schedule(): HabitSchedule = HabitSchedule(
+        start = parseDay(startDateString),
+        end = parseDay(endDateString),
+        weekdays = if (taskDaysMode in listOf("month_days", "times_per_week", "everyday")) emptySet() else getScheduleDayList().toSet(),
+        monthDays = if (taskDaysMode == "month_days") getMonthDayList().toSet() else emptySet()
+    )
 
     fun getReminderSlots(): List<ReminderSlot> =
         parseReminderSlots(reminderTimes, reminderHour, reminderMinute)
@@ -158,3 +139,21 @@ data class Habit(
             slots.distinct().sorted().joinToString(",") { it.storageKey }
     }
 }
+
+/** Weekdays are 0 = Sunday to 6 = Saturday. An empty set allows every day. */
+class HabitSchedule(
+    private val start: LocalDate?,
+    private val end: LocalDate?,
+    private val weekdays: Set<Int>,
+    private val monthDays: Set<Int>
+) {
+    fun includes(date: LocalDate): Boolean =
+        (start == null || !date.isBefore(start)) &&
+            (end == null || !date.isAfter(end)) &&
+            (weekdays.isEmpty() || date.dayOfWeek.value % 7 in weekdays) &&
+            (monthDays.isEmpty() || date.dayOfMonth in monthDays)
+}
+
+/** Reads "yyyy-MM-dd"; null when the text isn't a real date. */
+fun parseDay(text: String): LocalDate? =
+    if (text.isBlank()) null else runCatching { LocalDate.parse(text) }.getOrNull()

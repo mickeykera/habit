@@ -1,400 +1,118 @@
 import SwiftUI
 import SwiftData
 
+private struct Standing: Identifiable {
+    let id: String
+    let name: String
+    let initials: String
+    let rate: Double
+    let detail: String
+    let isMe: Bool
+}
+
 struct FriendsView: View {
-    var isActive: Bool = true
+    var isActive = true
     @Environment(SupabaseSyncService.self) private var syncService
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var timeframeNamespace
     @Query(filter: #Predicate<Habit> { !$0.isArchived },
            sort: \Habit.sortOrder)
     private var habits: [Habit]
     @State private var timeframe: Timeframe = .thisWeek
-    @State private var friendCodeInput = ""
     @State private var showAddFriend = false
-    @State private var errorMessage: String?
+    @State private var loadFailed = false
 
-    private var displayFriends: [FriendStats] {
-        syncService.friends
+    private var standings: [Standing] {
+        let me = Standing(
+            id: "me", name: "You", initials: initials(from: syncService.displayName),
+            rate: userCompletionRate, detail: syncService.displayName, isMe: true
+        )
+        let friends = syncService.isAuthenticated ? syncService.friends : []
+        return (friends.map {
+            Standing(
+                id: $0.id.uuidString, name: $0.displayName, initials: $0.avatarInitials, rate: $0.completionRate,
+                detail: "\($0.totalCompletions) done, \(dayCount($0.currentStreak)) streak", isMe: false
+            )
+        } + [me]).sorted { $0.rate > $1.rate }
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            // Top Bar
-            HStack {
-                Text("Friends")
-                    .font(.hostGrotesk(.semibold, size: 26))
-                    .foregroundStyle(Color.primaryText)
-
-                Spacer()
-
-                // Right + pill button
-                Button {
-                    showAddFriend = true
-                } label: {
-                    ZStack {
-                        Circle()
-                            .fill(Color.cardSurface)
-                            .frame(width: 32, height: 32)
-
-                        Image(systemName: "plus")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Color.cobaltBlue)
-                    }
-                }
-                .buttonStyle(AppPillButtonStyle())
+            ScreenHeader(title: "Friends") {
+                AppIconButton(icon: "person.badge.plus", label: "Add a friend", tint: .cobaltBlue) { showAddFriend = true }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 6)
-
+            SegmentedControl(options: Timeframe.allCases, selected: timeframe, label: shortName) { timeframe = $0 }
+                .padding(.horizontal, AppLayout.screenPadding)
             ScrollView {
-                VStack(spacing: 20) {
-                    // User Card
-                    userCard
-
-                    // Timeframe Picker Pills
-                    timeframePicker
-
-                    // Leaderboard or Empty State
-                    if displayFriends.isEmpty {
-                        emptyStateView
-                    } else {
-                        leaderboardSection
+                VStack(spacing: 16) {
+                    let standings = standings
+                    FormPanel {
+                        ForEach(standings) { standing in
+                            if standing.id != standings.first?.id { RowDivider(startInset: 100) }
+                            row(standing, rank: standings.filter { $0.rate > standing.rate }.count + 1)
+                        }
+                    }
+                    if loadFailed {
+                        AppCard(spacing: 12) {
+                            Text("Couldn't load your friends. Check your connection and try again.").text(AppType.label, .secondaryText)
+                            AppButton("Try again", kind: .secondary) { Task { await refreshFriends() } }
+                        }
+                    } else if standings.count == 1 {
+                        AppCard(padding: 0) {
+                            EmptyState(
+                                icon: "person.2.fill",
+                                title: "Better together",
+                                message: syncService.isAuthenticated
+                                    ? "Swap codes with a friend and see who keeps going."
+                                    : "Sign in under Settings, then swap codes with a friend and see who keeps going.",
+                                actionLabel: "Add a friend"
+                            ) { showAddFriend = true }
+                        }
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, AppLayout.screenPadding)
                 .padding(.top, 16)
-                .padding(.bottom, 96) // Floating bar padding
+                .padding(.bottom, 24)
             }
+            .refreshable { await refreshFriends() }
         }
         .background(Color.pageGround.ignoresSafeArea())
         .sheet(isPresented: $showAddFriend) {
-            addFriendSheet
+            AddFriendSheet { await refreshFriends() }
         }
-        .task(id: "\(isActive)-\(timeframe.rawValue)") {
-            guard isActive else { return }
-            await refreshFriends()
+        .task(id: "\(isActive)-\(timeframe.rawValue)-\(syncService.isAuthenticated)") { await refreshFriends() }
+    }
+
+    private func shortName(_ timeframe: Timeframe) -> String {
+        switch timeframe {
+        case .today: "Today"
+        case .thisWeek: "Week"
+        case .thisMonth: "Month"
         }
     }
 
-    // MARK: - Empty State View
-    private var emptyStateView: some View {
-        VStack(spacing: 14) {
-            FriendsCommunityIllustration()
-                .padding(.top, 10)
-
-            Text("It's always nice to have someone by your side. Tap + to invite a friend.")
-                .font(.hostGrotesk(.medium, size: 15))
-                .foregroundStyle(Color.secondaryText)
-                .multilineTextAlignment(.center)
-                .lineSpacing(3)
-                .padding(.horizontal, 20)
-
-            Button {
-                showAddFriend = true
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 13, weight: .bold))
-                    Text("Add Friend")
-                        .font(.hostGrotesk(.semibold, size: 14))
-                }
-                .foregroundStyle(Color.cobaltLabel)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 10)
-                .background(Color.cobaltBlue)
-                .clipShape(Capsule())
+    private func row(_ standing: Standing, rank: Int) -> some View {
+        // Adds up the letters, because Swift's own hash changes with every launch
+        let index = standing.id.unicodeScalars.reduce(0) { $0 + Int($1.value) } % HabitColor.allCases.count
+        return HStack(spacing: 14) {
+            Text("\(rank)").text(AppType.section, rank == 1 ? HabitColor.amber.color : .mutedText).frame(minWidth: 24)
+            Avatar(initials: standing.initials, color: standing.isMe ? .cobaltBlue : HabitColor.allCases[index].color)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(standing.name).text(AppType.bodyStrong)
+                Text(standing.detail).text(AppType.label, .secondaryText)
             }
-            .buttonStyle(AppPillButtonStyle())
-            .padding(.bottom, 8)
+            .lineLimit(1)
+            Spacer(minLength: 0)
+            Text(percent(standing.rate)).text(AppType.heading)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 20)
-        .background(Color.cardSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-    }
-
-    // MARK: - User Card
-    private var userCard: some View {
-        HStack(spacing: 14) {
-            // Circular Avatar Initials
-            ZStack {
-                Circle()
-                    .fill(Color.cobaltBlue)
-                    .frame(width: 44, height: 44)
-
-                Text(initials(from: syncService.displayName))
-                    .font(.hostGrotesk(.bold, size: 16))
-                    .foregroundStyle(Color.cobaltLabel)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(syncService.displayName)
-                    .font(.hostGrotesk(.semibold, size: 16))
-                    .foregroundStyle(Color.primaryText)
-
-                HStack(spacing: 6) {
-                    Text("Code: \(syncService.friendCode)")
-                        .font(.hostGrotesk(.regular, size: 12))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.mutedText)
-
-                    Button {
-                        UIPasteboard.general.string = syncService.friendCode
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color.cobaltBlue)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            Spacer()
-
-            VStack(alignment: .trailing, spacing: 3) {
-                let myRate = userCompletionRate
-                Text("\(Int(round(myRate * 100)))%")
-                    .font(.hostGrotesk(.bold, size: 20))
-                    .foregroundStyle(Color.cobaltBlue)
-                    .monospacedDigit()
-
-                Text("Rank #\(userRank(myRate: myRate))")
-                    .font(.hostGrotesk(.semibold, size: 12))
-                    .foregroundStyle(Color.secondaryText)
-            }
-        }
-        .padding(14)
-        .background(Color.cobaltBlue.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-    }
-
-    // MARK: - Timeframe Picker (Pills)
-    private var timeframePicker: some View {
-        HStack(spacing: 4) {
-            ForEach(Timeframe.allCases, id: \.self) { tf in
-                let isSelected = timeframe == tf
-                Button {
-                    withAnimation(reduceMotion ? .none : .snappySpring) {
-                        timeframe = tf
-                    }
-                } label: {
-                    Text(tf.displayName)
-                        .font(.hostGrotesk(isSelected ? .semibold : .medium, size: 13))
-                        .foregroundStyle(isSelected ? Color.cobaltLabel : Color.primaryText)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background {
-                            if isSelected {
-                                Capsule()
-                                    .fill(Color.cobaltBlue)
-                                    .matchedGeometryEffect(id: "friendsTimeframePill", in: timeframeNamespace)
-                            }
-                        }
-                }
-                .buttonStyle(AppPillButtonStyle())
-            }
-        }
-        .padding(4)
-        .background(Color.cardSurface)
-        .clipShape(Capsule())
-    }
-
-    // MARK: - Leaderboard Section
-    private var leaderboardSection: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Text("LEADERBOARD")
-                    .font(.hostGrotesk(.semibold, size: 12))
-                    .foregroundStyle(Color.mutedText)
-                Spacer()
-            }
-
-            VStack(spacing: 8) {
-                ForEach(Array(displayFriends.enumerated()), id: \.element.id) { index, friend in
-                    friendRow(rank: index + 1, friend: friend)
-                }
-            }
-        }
-    }
-
-    private func friendRow(rank: Int, friend: FriendStats) -> some View {
-        HStack(spacing: 12) {
-            // Rank number
-            Text("\(rank)")
-                .font(.hostGrotesk(.bold, size: 14))
-                .monospacedDigit()
-                .foregroundStyle(rank == 1 ? Color.cobaltBlue : Color.secondaryText)
-                .frame(width: 20)
-
-            // Avatar circle
-            ZStack {
-                Circle()
-                    .fill(Color.inverseSurface)
-                    .frame(width: 34, height: 34)
-
-                Text(friend.avatarInitials)
-                    .font(.hostGrotesk(.semibold, size: 12))
-                    .foregroundStyle(Color.inverseText)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(friend.displayName)
-                    .font(.hostGrotesk(.medium, size: 15))
-                    .foregroundStyle(Color.primaryText)
-
-                HStack(spacing: 6) {
-                    Text("\(friend.totalCompletions) done")
-                        .font(.hostGrotesk(.regular, size: 12))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.mutedText)
-
-                    Text("·")
-                        .foregroundStyle(Color.mutedText)
-
-                    Text("\(friend.currentStreak)d streak")
-                        .font(.hostGrotesk(.regular, size: 12))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.mutedText)
-                }
-
-                // Flat progress bar
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(Color.pageGround)
-
-                        Capsule()
-                            .fill(Color.cobaltBlue)
-                            .frame(width: max(0, geo.size.width * CGFloat(friend.completionRate)))
-                    }
-                }
-                .frame(height: 5)
-                .padding(.top, 1)
-            }
-
-            Spacer()
-
-            Text("\(Int((friend.completionRate * 100).rounded()))%")
-                .font(.hostGrotesk(.bold, size: 16))
-                .foregroundStyle(Color.cobaltBlue)
-                .monospacedDigit()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(Color.cardSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-    }
-
-    // MARK: - Add Friend Sheet
-    private var addFriendSheet: some View {
-        NavigationStack {
-            VStack(spacing: 20) {
-                // Your code
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("YOUR FRIEND CODE")
-                        .font(.hostGrotesk(.semibold, size: 12))
-                        .foregroundStyle(Color.mutedText)
-
-                    HStack {
-                        Text(syncService.friendCode.isEmpty ? "------" : syncService.friendCode)
-                            .font(.hostGrotesk(.bold, size: 26))
-                            .foregroundStyle(Color.primaryText)
-                            .monospacedDigit()
-
-                        Spacer()
-
-                        Button {
-                            UIPasteboard.general.string = syncService.friendCode
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "doc.on.doc")
-                                Text("Copy")
-                            }
-                            .font(.hostGrotesk(.medium, size: 13))
-                            .foregroundStyle(Color.cobaltBlue)
-                        }
-                    }
-                    .padding(14)
-                    .background(Color.cardSurface)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-
-                // Add by code
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("ENTER FRIEND'S CODE")
-                        .font(.hostGrotesk(.semibold, size: 12))
-                        .foregroundStyle(Color.mutedText)
-
-                    HStack {
-                        TextField("", text: $friendCodeInput, prompt: Text("6-character code").foregroundStyle(Color.mutedText))
-                            .font(.hostGrotesk(.regular, size: 16))
-                            .foregroundStyle(Color.primaryText)
-                            .tint(Color.cobaltBlue)
-                            .textInputAutocapitalization(.characters)
-                            .autocorrectionDisabled()
-
-                        Button("Add") {
-                            addFriend()
-                        }
-                        .font(.hostGrotesk(.semibold, size: 14))
-                        .foregroundStyle(Color.cobaltLabel)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(Color.cobaltBlue)
-                        .clipShape(Capsule())
-                        .disabled(friendCodeInput.trimmingCharacters(in: .whitespaces).count != 6)
-                    }
-                    .padding(12)
-                    .background(Color.cardSurface)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.hairline, lineWidth: 1))
-
-                    if let errorMessage {
-                        Text(errorMessage)
-                            .font(.hostGrotesk(.medium, size: 12))
-                            .foregroundStyle(Color.negativeRed)
-                    }
-                }
-
-                Spacer()
-            }
-            .padding(16)
-            .onAppear { errorMessage = nil }
-            .background(Color.pageGround.ignoresSafeArea())
-            .navigationTitle("Add Friend")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Close") { showAddFriend = false }
-                        .foregroundStyle(Color.cobaltBlue)
-                }
-            }
-        }
-    }
-
-    private func addFriend() {
-        let code = friendCodeInput.trimmingCharacters(in: .whitespaces).uppercased()
-        guard code.count == 6 else { return }
-
-        errorMessage = nil
-        Task {
-            do {
-                try await syncService.addFriend(code: code)
-                friendCodeInput = ""
-                showAddFriend = false
-                await refreshFriends()
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .frame(minHeight: 72)
+        .background(standing.isMe ? Color.blueTint.opacity(0.5) : .clear)
+        .accessibilityElement(children: .combine)
     }
 
     private var userCompletionRate: Double {
         let calendar = Calendar.current
-        let today = calendar.startOfDay(for: .now)
+        let today = DayClock.shared.today
         let startDate: Date
         switch timeframe {
         case .today:
@@ -407,24 +125,97 @@ struct FriendsView: View {
 
         let dayCount = (calendar.dateComponents([.day], from: startDate, to: today).day ?? 0) + 1
         let dates = (0..<dayCount).compactMap { calendar.date(byAdding: .day, value: $0, to: startDate) }
-        return CompletionTally(habits.map { HabitDayEvaluator(habit: $0, logs: $0.logs) }, on: dates).rate
-    }
-
-    private func userRank(myRate: Double) -> Int {
-        displayFriends.filter { $0.completionRate > myRate }.count + 1
+        return CompletionTally(habits.map { HabitDayEvaluator($0) }, on: dates).rate
     }
 
     private func refreshFriends() async {
-        guard isActive, syncService.isConfigured, syncService.isAuthenticated else { return }
-        _ = try? await syncService.fetchFriends(timeframe: timeframe)
+        guard isActive else { return }
+        guard syncService.isConfigured, syncService.isAuthenticated else {
+            loadFailed = false
+            return
+        }
+        do {
+            _ = try await syncService.fetchFriends(timeframe: timeframe)
+            loadFailed = false
+        } catch {
+            // Switching tabs cancels the request; that is not a failure
+            if !Task.isCancelled { loadFailed = true }
+        }
     }
 
     private func initials(from name: String) -> String {
         let parts = name.split(separator: " ")
-        if parts.count >= 2 {
-            return "\(parts[0].prefix(1))\(parts[1].prefix(1))".uppercased()
+        if parts.count >= 2 { return "\(parts[0].prefix(1))\(parts[1].prefix(1))".uppercased() }
+        return name.isEmpty ? "ME" : name.prefix(2).uppercased()
+    }
+}
+
+private struct AddFriendSheet: View {
+    let onAdded: () async -> Void
+    @Environment(SupabaseSyncService.self) private var syncService
+    @Environment(\.dismiss) private var dismiss
+    @State private var code = ""
+    @State private var errorMessage: String?
+    @State private var isAdding = false
+    @State private var copied = false
+
+    var body: some View {
+        SheetPage(title: "Add a friend") {
+            AppCard(spacing: 12) {
+                SectionTitle("Your code")
+                Text(syncService.friendCode).text(AppType.figure, .cobaltBlue).tracking(4).textSelection(.enabled)
+                Text("Send it to a friend so they can add you.").text(AppType.label, .secondaryText)
+                HStack(spacing: 8) {
+                    AppButton(copied ? "Copied" : "Copy", kind: .secondary, icon: copied ? "checkmark" : "doc.on.doc") {
+                        UIPasteboard.general.string = syncService.friendCode
+                        copied = true
+                    }
+                    ShareLink(item: "Add me on HabitTracker with my friend code \(syncService.friendCode)") {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                            .text(AppType.button, .cobaltBlue)
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .background(Color.blueTint, in: .rect(cornerRadius: AppLayout.controlRadius))
+                    }
+                    .buttonStyle(AppPillButtonStyle())
+                }
+            }
+            AppCard(spacing: 12) {
+                SectionTitle("Your friend's code")
+                AppTextField(
+                    label: "Friend code",
+                    text: $code,
+                    placeholder: "6 letters or numbers",
+                    error: errorMessage,
+                    showsLabel: false
+                )
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                .onChange(of: code) { _, typed in
+                    let cleaned = String(typed.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(6))
+                    if cleaned != typed { code = cleaned }
+                }
+                AppButton(isAdding ? "Adding…" : "Add friend", action: addFriend)
+                    .disabled(!syncService.isAuthenticated || isAdding || code.count != 6)
+                if !syncService.isAuthenticated {
+                    Text("Sign in under Settings to add friends.").text(AppType.label, .secondaryText)
+                }
+            }
         }
-        return name.prefix(2).uppercased()
+    }
+
+    private func addFriend() {
+        errorMessage = nil
+        isAdding = true
+        Task {
+            do {
+                try await syncService.addFriend(code: code)
+                dismiss()
+                await onAdded()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isAdding = false
+        }
     }
 }
 

@@ -6,7 +6,6 @@ struct FocusTimerSheet: View {
     let onCompleteSession: (Habit, Int) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var selectedHabitID: UUID?
     @State private var selectedMinutes: Int = 15
@@ -37,182 +36,123 @@ struct FocusTimerSheet: View {
         _selectedHabitID = State(initialValue: initialHabit?.id ?? builds.first?.id)
     }
 
+    private var totalSeconds: Int { max(60, selectedMinutes * 60) }
+    private var color: Color { selectedHabit?.color.color ?? .cobaltBlue }
+    private var isFinished: Bool { remainingSeconds == 0 }
+
+    private var status: String {
+        if isFinished { return "Time's up" }
+        if isRunning { return "Focusing" }
+        return remainingSeconds < totalSeconds ? "Paused" : "Ready"
+    }
+
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 18) {
-                if !buildHabits.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(buildHabits) { habit in
-                                let isSel = habit.id == selectedHabitID
-                                Button {
-                                    selectedHabitID = habit.id
-                                } label: {
-                                    Text(habit.title)
-                                        .font(.hostGrotesk(isSel ? .semibold : .medium, size: 12))
-                                        .foregroundStyle(isSel ? Color.cobaltLabel : Color.primaryText)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(isSel ? Color.cobaltBlue : Color.cardSurface)
-                                        .clipShape(Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
+        SheetPage(title: "Focus timer") {
+            if !buildHabits.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(buildHabits) { habit in
+                            FormChip(
+                                label: habit.title,
+                                selected: habit.id == selectedHabitID,
+                                background: .cardSurface,
+                                selectedColor: habit.color.color
+                            ) { selectedHabitID = habit.id }
                         }
                     }
                 }
-
+                .scrollClipDisabled()
+            }
+            ProgressRing(progress: Double(remainingSeconds) / Double(totalSeconds), color: color, size: 264, lineWidth: 14) {
+                VStack(spacing: 0) {
+                    Text(String(format: "%02d:%02d", remainingSeconds / 60, remainingSeconds % 60))
+                        .text(.hostGrotesk(.bold, size: 56))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                        .frame(maxWidth: 210)
+                    Text(status).text(AppType.body, isFinished ? color : .secondaryText)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            controls
+            AppCard(padding: 14, spacing: 4) {
+                Text("Minutes").text(AppType.labelStrong, .secondaryText)
                 HStack(spacing: 6) {
-                    ForEach(presets, id: \.self) { m in
-                        let isSel = selectedMinutes == m
-                        Button {
+                    ForEach(presets, id: \.self) { minutes in
+                        FormChip(label: "\(minutes)", selected: selectedMinutes == minutes, fillsWidth: true) {
                             isRunning = false
-                            selectedMinutes = m
-                            remainingSeconds = m * 60
-                        } label: {
-                            Text("\(m)m")
-                                .font(.hostGrotesk(.semibold, size: 12))
-                                .foregroundStyle(isSel ? Color.cobaltBlue : Color.secondaryText)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                                .background(isSel ? Color.cobaltBlue.opacity(0.12) : Color.cardSurface)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .stroke(isSel ? Color.cobaltBlue : Color.hairline, lineWidth: 1)
-                                )
+                            selectedMinutes = minutes
+                            remainingSeconds = minutes * 60
                         }
-                        .buttonStyle(.plain)
                     }
                 }
-
-                let totalSeconds = max(60, selectedMinutes * 60)
-                let fraction = CGFloat(remainingSeconds) / CGFloat(totalSeconds)
-
-                ZStack {
-                    Circle()
-                        .stroke(Color.hairline, lineWidth: 10)
-                        .frame(width: 176, height: 176)
-
-                    Circle()
-                        .trim(from: 0, to: max(0, min(1, fraction)))
-                        .stroke(Color.cobaltBlue, style: StrokeStyle(lineWidth: 10, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .frame(width: 176, height: 176)
-                        .animation(reduceMotion ? .none : .snappySpring, value: remainingSeconds)
-
-                    VStack(spacing: 4) {
-                        Text(formattedClock)
-                            .font(.hostGrotesk(.bold, size: 34))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.primaryText)
-
-                        Text(remainingSeconds == 0 ? "Session Complete" : (isRunning ? "Focusing..." : "Ready"))
-                            .font(.hostGrotesk(.medium, size: 11))
-                            .foregroundStyle(remainingSeconds == 0 ? Color.cobaltBlue : Color.mutedText)
-                    }
+            }
+        } footer: {
+            if let selectedHabit {
+                AppButton(isFinished ? "Finish and check in" : "Check in now", icon: "checkmark") {
+                    let elapsed = remainingSeconds == totalSeconds
+                        ? selectedMinutes
+                        : max(1, (totalSeconds - remainingSeconds + 59) / 60)
+                    onCompleteSession(selectedHabit, elapsed)
+                    dismiss()
                 }
-                .padding(.vertical, 6)
-
-                HStack(spacing: 12) {
-                    Button {
-                        isRunning = false
-                        remainingSeconds = selectedMinutes * 60
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(Color.secondaryText)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 11)
-                            .background(Color.cardSurface)
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(Color.hairline, lineWidth: 1))
-                    }
-                    .buttonStyle(AppPillButtonStyle())
-
-                    Button {
-                        if remainingSeconds == 0 {
-                            remainingSeconds = selectedMinutes * 60
-                        }
-                        endsAt = Date.now.addingTimeInterval(Double(remainingSeconds))
-                        isRunning.toggle()
-                    } label: {
-                        Label(isRunning ? "Pause" : "Start", systemImage: isRunning ? "pause.fill" : "play.fill")
-                            .font(.hostGrotesk(.semibold, size: 15))
-                            .foregroundStyle(Color.cobaltLabel)
-                            .padding(.horizontal, 24)
-                            .padding(.vertical, 11)
-                            .background(Color.cobaltBlue)
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(AppPillButtonStyle())
-
-                    Button {
-                        selectedMinutes += 5
-                        remainingSeconds += 5 * 60
-                        endsAt = endsAt.addingTimeInterval(5 * 60)
-                    } label: {
-                        Text("+5m")
-                            .font(.hostGrotesk(.semibold, size: 12))
-                            .foregroundStyle(Color.cobaltBlue)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 11)
-                            .background(Color.cardSurface)
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(Color.hairline, lineWidth: 1))
-                    }
-                    .buttonStyle(AppPillButtonStyle())
-                }
-
-                Spacer()
-
-                if let selectedHabit {
-                    Button {
-                        let elapsedMins = remainingSeconds == totalSeconds
-                            ? selectedMinutes
-                            : max(1, (totalSeconds - remainingSeconds + 59) / 60)
-                        onCompleteSession(selectedHabit, elapsedMins)
-                        dismiss()
-                    } label: {
-                        Label("Complete \"\(selectedHabit.title)\" & Log", systemImage: "checkmark")
-                            .font(.hostGrotesk(.semibold, size: 15))
-                            .foregroundStyle(Color.pageGround)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(Color.primaryText)
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(AppPillButtonStyle())
+            } else {
+                Text("Add a habit to log your focus time against it.")
+                    .text(AppType.label, .secondaryText)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .sensoryFeedback(.success, trigger: isFinished) { _, finished in finished }
+        .task(id: isRunning) {
+            while isRunning, !Task.isCancelled {
+                remainingSeconds = max(0, Int(endsAt.timeIntervalSinceNow.rounded(.up)))
+                if remainingSeconds == 0 {
+                    isRunning = false
                 } else {
-                    Text("Add a Build habit in Today to log timed focus sessions.")
-                        .font(.hostGrotesk(.regular, size: 12))
-                        .foregroundStyle(Color.mutedText)
-                }
-            }
-            .padding(20)
-            .background(Color.pageGround.ignoresSafeArea())
-            .navigationTitle("Focus Timer")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .foregroundStyle(Color.cobaltBlue)
-                }
-            }
-            .task(id: isRunning) {
-                while isRunning && !Task.isCancelled {
-                    remainingSeconds = max(0, Int(endsAt.timeIntervalSinceNow.rounded(.up)))
-                    if remainingSeconds == 0 {
-                        isRunning = false
-                    } else {
-                        try? await Task.sleep(for: .milliseconds(200))
-                    }
+                    try? await Task.sleep(for: .milliseconds(200))
                 }
             }
         }
     }
 
-    private var formattedClock: String {
-        String(format: "%02d:%02d", remainingSeconds / 60, remainingSeconds % 60)
+    private var controls: some View {
+        HStack(spacing: 24) {
+            roundButton(size: 56, background: .cardSurface, label: "Start over") {
+                Image(systemName: "arrow.counterclockwise").font(.system(size: 20, weight: .semibold)).foregroundStyle(Color.primaryText)
+            } action: {
+                isRunning = false
+                remainingSeconds = selectedMinutes * 60
+            }
+            roundButton(size: 80, background: color, label: isRunning ? "Pause" : "Start") {
+                Image(systemName: isRunning ? "pause.fill" : "play.fill").font(.system(size: 30)).foregroundStyle(.white)
+            } action: {
+                if remainingSeconds == 0 { remainingSeconds = selectedMinutes * 60 }
+                endsAt = Date.now.addingTimeInterval(Double(remainingSeconds))
+                isRunning.toggle()
+            }
+            roundButton(size: 56, background: .cardSurface, label: "Add 5 minutes") {
+                Text("+5").text(AppType.section)
+            } action: {
+                selectedMinutes += 5
+                remainingSeconds += 5 * 60
+                endsAt = endsAt.addingTimeInterval(5 * 60)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func roundButton<Content: View>(
+        size: CGFloat,
+        background: Color,
+        label: String,
+        @ViewBuilder content: () -> Content,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            content().frame(width: size, height: size).background(background, in: .circle)
+        }
+        .buttonStyle(AppPillButtonStyle(pressedScale: 0.94))
+        .accessibilityLabel(label)
     }
 }

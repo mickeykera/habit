@@ -37,7 +37,12 @@ struct HabitDayEvaluator {
     let trackingStart: Date
 
     private let logsByDay: [Date: HabitLog]
+    private let schedule: HabitSchedule
     private let calendar = Calendar.current
+
+    init(_ habit: Habit, today: Date = .now) {
+        self.init(habit: habit, logs: habit.logs, today: today)
+    }
 
     init(habit: Habit, logs: [HabitLog], today: Date = .now) {
         let calendar = Calendar.current
@@ -52,6 +57,7 @@ struct HabitDayEvaluator {
             .min()
 
         self.habit = habit
+        self.schedule = habit.schedule
         self.today = calendar.startOfDay(for: today)
         self.trackingStart = min(createdDay, earliest ?? createdDay)
         self.logsByDay = logsByDay
@@ -66,13 +72,13 @@ struct HabitDayEvaluator {
             return log?.isSkipped == true ? .skipped : .completed
         }
         if log?.isCompleted == true { return .completed }
-        if log?.isSkipped == true && habit.isScheduled(on: day) { return .skipped }
+        if log?.isSkipped == true && schedule.includes( day) { return .skipped }
         if !isDue(day) || isSpareWeeklyDay(day) { return .notScheduled }
         return .missed
     }
 
     private func isDue(_ day: Date) -> Bool {
-        day <= today && day >= trackingStart && habit.isScheduled(on: day)
+        day <= today && day >= trackingStart && schedule.includes( day)
     }
 
     /// A "3 times per week" habit has 4 spare days each Monday-based week. The first open days
@@ -132,13 +138,8 @@ enum StreakCalculator: Sendable {
 
     /// Consecutive completed days ending at `date`. Skipped, unscheduled, and spare weekly days
     /// are neutral, and today does not break the streak while it is still open.
-    static func currentStreak(
-        for habit: Habit,
-        asOf date: Date,
-        logs: [HabitLog]
-    ) -> Int {
+    static func currentStreak(_ days: HabitDayEvaluator, asOf date: Date) -> Int {
         let calendar = Calendar.current
-        let days = HabitDayEvaluator(habit: habit, logs: logs)
         var cursor = min(calendar.startOfDay(for: date), days.today)
         var streak = 0
 
@@ -157,13 +158,8 @@ enum StreakCalculator: Sendable {
     }
 
     /// Exponentially weighted habit strength (0...100%) over the last 30 scheduled days.
-    static func strengthPercentage(
-        for habit: Habit,
-        asOf date: Date,
-        logs: [HabitLog]
-    ) -> Int {
+    static func strengthPercentage(_ days: HabitDayEvaluator, asOf date: Date) -> Int {
         let calendar = Calendar.current
-        let days = HabitDayEvaluator(habit: habit, logs: logs)
         var samples: [Double] = []
         var cursor = min(calendar.startOfDay(for: date), days.today)
 
@@ -190,13 +186,8 @@ enum StreakCalculator: Sendable {
         return min(100, max(0, Int(round(normalized * 100.0))))
     }
 
-    static func bestStreak(
-        for habit: Habit,
-        asOf date: Date,
-        logs: [HabitLog]
-    ) -> Int {
+    static func bestStreak(_ days: HabitDayEvaluator, asOf date: Date) -> Int {
         let calendar = Calendar.current
-        let days = HabitDayEvaluator(habit: habit, logs: logs)
         let end = min(calendar.startOfDay(for: date), days.today)
         let earliest = calendar.date(byAdding: .day, value: -maxDays, to: end) ?? days.trackingStart
         var cursor = max(days.trackingStart, calendar.startOfDay(for: earliest))
@@ -218,15 +209,12 @@ enum StreakCalculator: Sendable {
         return best
     }
 
-    static func computeMilestones(
-        habits: [Habit],
-        asOf date: Date = .now
-    ) -> [HabitMilestone] {
-        let totalCheckIns = habits.reduce(0) { sum, h in
-            sum + h.logs.filter(\.isCompleted).count + (h.type == .quit ? 1 : 0)
+    static func computeMilestones(_ evaluators: [HabitDayEvaluator], asOf date: Date = .now) -> [HabitMilestone] {
+        let totalCheckIns = evaluators.reduce(0) { sum, days in
+            sum + days.habit.logs.filter(\.isCompleted).count + (days.habit.type == .quit ? 1 : 0)
         }
-        let maxBest = habits.map { bestStreak(for: $0, asOf: date, logs: $0.logs) }.max() ?? 0
-        let maxStrength = habits.map { strengthPercentage(for: $0, asOf: date, logs: $0.logs) }.max() ?? 0
+        let maxBest = evaluators.map { bestStreak($0, asOf: date) }.max() ?? 0
+        let maxStrength = evaluators.map { strengthPercentage($0, asOf: date) }.max() ?? 0
 
         return [
             HabitMilestone(id: "first_spark", title: "First Spark", subtitle: "Complete your 1st habit", isUnlocked: totalCheckIns >= 1),

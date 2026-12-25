@@ -1,17 +1,8 @@
 package com.habittracker.app.ui.calendar
 
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.text.style.TextOverflow
-import com.habittracker.app.domain.HabitDayEvaluator
-import com.habittracker.app.domain.DayStatus
-import com.habittracker.app.domain.CompletionTally
-import androidx.compose.foundation.layout.width
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,25 +14,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.RemoveCircle
+import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,74 +36,82 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.habittracker.app.data.Habit
-import com.habittracker.app.data.HabitDao
-import com.habittracker.app.data.HabitLog
 import com.habittracker.app.data.HabitType
+import com.habittracker.app.domain.CompletionTally
+import com.habittracker.app.domain.DayStatus
+import com.habittracker.app.domain.HabitHistory
 import com.habittracker.app.domain.StreakCalculator
-import java.time.Instant
-import java.time.ZoneId
+import com.habittracker.app.domain.color
+import com.habittracker.app.theme.AppType
 import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
-import com.habittracker.app.theme.CobaltLabel
-import com.habittracker.app.theme.Hairline
 import com.habittracker.app.theme.MutedText
+import com.habittracker.app.theme.NegativeRed
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
 import com.habittracker.app.theme.SecondaryText
-import com.habittracker.app.ui.components.CalendarCalmIllustration
-import com.habittracker.app.ui.components.HabitIconResolver
+import com.habittracker.app.theme.TrackSurface
+import com.habittracker.app.ui.components.AppCard
+import com.habittracker.app.ui.components.AppIconButton
+import com.habittracker.app.ui.components.EmptyState
+import com.habittracker.app.ui.components.HabitIconTile
+import com.habittracker.app.ui.components.PeriodStepper
+import com.habittracker.app.ui.components.ProgressRing
+import com.habittracker.app.ui.components.RowDivider
+import com.habittracker.app.ui.components.ScreenHeader
+import com.habittracker.app.ui.components.ScreenPadding
+import com.habittracker.app.ui.components.SectionTitle
+import com.habittracker.app.ui.components.StatCell
+import com.habittracker.app.ui.components.dayCount
+import com.habittracker.app.ui.components.percent
+import com.habittracker.app.ui.components.weekdayInitials
+import com.habittracker.app.ui.today.FormChip
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
-import kotlin.math.roundToInt
+import java.util.Locale
+import kotlinx.coroutines.flow.filter
+
+private enum class CalendarScope(val label: String) { ALL("All"), BUILD("Build"), QUIT("Quit") }
 
 @Composable
 fun CalendarScreen(
-    habitDao: HabitDao,
+    history: HabitHistory,
     onOpenAdd: () -> Unit = {}
 ) {
-    var currentMonth by remember { mutableStateOf(YearMonth.now()) }
-    var selectedDay by remember { mutableStateOf(LocalDate.now()) }
+    val today = history.today
+    var currentMonth by remember { mutableStateOf(YearMonth.from(today)) }
+    var selectedDay by remember { mutableStateOf(today) }
     var selectedHabitId by remember { mutableStateOf<String?>(null) }
-    var isShowingOverallRate by remember { mutableStateOf(false) }
-    var showScopeMenu by remember { mutableStateOf(false) }
-    var scopeFilter by remember { mutableStateOf("Overall") }
+    var scopeFilter by remember { mutableStateOf(CalendarScope.ALL) }
 
-    val habits by habitDao.getActiveHabits().collectAsState(initial = emptyList())
-    val allLogs by habitDao.getAllLogs().collectAsState(initial = emptyList())
-    val monthFormatter = remember { DateTimeFormatter.ofPattern("MM/yyyy") }
-    val dayNames = listOf("M", "T", "W", "T", "F", "S", "S")
-
+    val habits = history.habits
+    val locale = Locale.getDefault()
     val daysInMonth = currentMonth.lengthOfMonth()
-    val firstDayOfMonth = currentMonth.atDay(1)
-    val leadingEmptyDays = (firstDayOfMonth.dayOfWeek.value + 6) % 7 // Monday = 0
+    val selectedHabit = habits.find { it.id == selectedHabitId }
 
-    val filteredHabits = remember(habits, selectedHabitId, scopeFilter) {
+    val filteredHabits = remember(habits, selectedHabit, scopeFilter) {
         habits.filter { habit ->
-            if (selectedHabitId != null) {
-                habit.id == selectedHabitId
-            } else {
-                when (scopeFilter) {
-                    "Build Only" -> habit.habitType == HabitType.BUILD
-                    "Quit Only" -> habit.habitType == HabitType.QUIT
-                    else -> true
-                }
+            if (selectedHabit != null) return@filter habit.id == selectedHabit.id
+            when (scopeFilter) {
+                CalendarScope.ALL -> true
+                CalendarScope.BUILD -> habit.habitType == HabitType.BUILD
+                CalendarScope.QUIT -> habit.habitType == HabitType.QUIT
             }
         }
     }
 
-    val logsByHabit = remember(allLogs) { allLogs.groupBy { it.habitId } }
-    val today = LocalDate.now()
-    val evaluators = remember(filteredHabits, logsByHabit, today) {
-        filteredHabits.map { HabitDayEvaluator(it, logsByHabit[it.id].orEmpty(), today) }
-    }
+    val evaluators = remember(filteredHabits, history) { filteredHabits.map(history::daysOf) }
 
     val stats = remember(evaluators, currentMonth) {
         val monthDates = (1..daysInMonth).map { currentMonth.atDay(it) }
@@ -134,464 +128,232 @@ fun CalendarScreen(
         CalendarComputedStats(
             monthlyRate = CompletionTally(monthDone, monthScheduled).rate,
             overallRate = CompletionTally.of(evaluators, allDates).rate,
-            bestStreak = evaluators.maxOfOrNull { days ->
-                StreakCalculator.calculateBestStreak(days.habit, today, logsByHabit[days.habit.id].orEmpty())
-            } ?: 0,
+            bestStreak = evaluators.maxOfOrNull { StreakCalculator.calculateBestStreak(it, today) } ?: 0,
             perfectDays = dailyTallies.count { it.scheduled > 0 && it.done == it.scheduled },
             habitsDone = monthDone,
             dailyAverage = monthDone.toDouble() / maxOf(1, trackedDays)
         )
     }
 
-    val completedHabitsForSelectedDay = remember(evaluators, selectedDay) {
-        evaluators.filter { it.statusOn(selectedDay) == DayStatus.COMPLETED }.map { it.habit }
-    }
-    val slippedHabitsForSelectedDay = remember(evaluators, selectedDay) {
-        evaluators.filter { it.statusOn(selectedDay) == DayStatus.SLIPPED }.map { it.habit }
-    }
+    val accent = selectedHabit?.color?.color ?: CobaltBlue
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(PageGround)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-    ) {
-        // Top Bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(CardSurface)
-                    .border(1.dp, Hairline, CircleShape)
-                    .clickable { showScopeMenu = true },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.FilterList, contentDescription = "Filter", tint = PrimaryText, modifier = Modifier.size(16.dp))
-
-                DropdownMenu(expanded = showScopeMenu, onDismissRequest = { showScopeMenu = false }) {
-                    listOf("Overall", "Build Only", "Quit Only").forEach { opt ->
-                        DropdownMenuItem(
-                            text = { Text(opt) },
-                            onClick = {
-                                scopeFilter = opt
-                                selectedHabitId = null
-                                showScopeMenu = false
-                            }
-                        )
-                    }
-                }
-            }
-
-            Box {
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(CardSurface)
-                        .border(1.dp, Hairline, CircleShape)
-                        .clickable { showScopeMenu = true }
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (selectedHabitId != null) (habits.find { it.id == selectedHabitId }?.title ?: "Habit") else scopeFilter,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = PrimaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 180.dp)
-                    )
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = MutedText, modifier = Modifier.size(14.dp))
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(CardSurface)
-                    .border(1.dp, Hairline, CircleShape)
-                    .clickable { onOpenAdd() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Add", tint = CobaltBlue, modifier = Modifier.size(16.dp))
+    Column(modifier = Modifier.fillMaxSize().background(PageGround)) {
+        ScreenHeader("Calendar") {
+            if (YearMonth.from(today) != currentMonth || selectedDay != today) {
+                AppIconButton(Icons.Rounded.Today, "Back to today", tint = CobaltBlue, onClick = {
+                    currentMonth = YearMonth.from(today)
+                    selectedDay = today
+                })
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Habit Filter Chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val isAllSelected = selectedHabitId == null
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .then(
-                        if (isAllSelected) {
-                            Modifier.background(CobaltBlue)
-                        } else {
-                            Modifier
-                                .background(CardSurface)
-                                .border(1.dp, Hairline, CircleShape)
-                        }
-                    )
-                    .clickable { selectedHabitId = null }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "All",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (isAllSelected) CobaltLabel else PrimaryText
+        if (habits.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                EmptyState(
+                    icon = Icons.Rounded.CalendarMonth,
+                    title = "Your history starts here",
+                    message = "Every day you check in is marked on this calendar.",
+                    actionLabel = "Add a habit",
+                    onAction = onOpenAdd
                 )
             }
+            return@Column
+        }
 
-            habits.forEach { habit ->
-                val isSel = selectedHabitId == habit.id
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .then(
-                            if (isSel) {
-                                Modifier.background(CobaltBlue)
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = ScreenPadding),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CalendarScope.entries.forEach { option ->
+                    FormChip(
+                        label = option.label,
+                        selected = selectedHabit == null && scopeFilter == option,
+                        background = CardSurface,
+                        onClick = {
+                            scopeFilter = option
+                            selectedHabitId = null
+                        }
+                    )
+                }
+                habits.forEach { habit ->
+                    FormChip(
+                        label = habit.title,
+                        selected = selectedHabit?.id == habit.id,
+                        background = CardSurface,
+                        selectedColor = habit.color.color,
+                        onClick = { selectedHabitId = habit.id }
+                    )
+                }
+            }
+
+            AppCard(modifier = Modifier.padding(horizontal = ScreenPadding), padding = 10.dp) {
+                PeriodStepper(
+                    label = currentMonth.format(DateTimeFormatter.ofPattern("LLLL yyyy", locale)),
+                    onPrevious = { currentMonth = currentMonth.minusMonths(1) },
+                    onNext = { currentMonth = currentMonth.plusMonths(1) },
+                    canGoNext = currentMonth < YearMonth.from(today)
+                )
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
+                    weekdayInitials().forEach {
+                        Text(it, style = AppType.Caption, color = MutedText, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                    }
+                }
+                val leadingEmptyDays = currentMonth.atDay(1).dayOfWeek.value - 1
+                val cells = List(leadingEmptyDays) { null } + (1..daysInMonth).map { currentMonth.atDay(it) }
+                cells.chunked(7).forEach { week ->
+                    Row(Modifier.fillMaxWidth()) {
+                        week.forEach { date ->
+                            if (date == null) {
+                                Spacer(Modifier.weight(1f))
                             } else {
-                                Modifier
-                                    .background(CardSurface)
-                                    .border(1.dp, Hairline, CircleShape)
+                                MonthDay(
+                                    date = date,
+                                    tally = CompletionTally.of(evaluators, listOf(date)),
+                                    isSelected = date == selectedDay,
+                                    isToday = date == today,
+                                    isFuture = date.isAfter(today),
+                                    color = accent,
+                                    onClick = { selectedDay = date },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
-                        )
-                        .clickable { selectedHabitId = habit.id }
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = habit.title,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (isSel) CobaltLabel else PrimaryText
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Monthly Calendar Card
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(CardSurface)
-                .padding(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { currentMonth = currentMonth.minusMonths(1) }) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Prev", tint = PrimaryText)
-                }
-                Text(
-                    text = currentMonth.format(monthFormatter),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = PrimaryText
-                )
-                IconButton(onClick = { currentMonth = currentMonth.plusMonths(1) }) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next", tint = PrimaryText)
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceAround
-            ) {
-                dayNames.forEach {
-                    Text(
-                        text = it,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MutedText,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.width(32.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            val totalCells = leadingEmptyDays + daysInMonth
-            val rows = (totalCells + 6) / 7
-
-            for (r in 0 until rows) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                    horizontalArrangement = Arrangement.SpaceAround
-                ) {
-                    for (c in 0 until 7) {
-                        val cellIndex = r * 7 + c
-                        if (cellIndex in leadingEmptyDays until leadingEmptyDays + daysInMonth) {
-                            val dayNum = cellIndex - leadingEmptyDays + 1
-                            val date = currentMonth.atDay(dayNum)
-                            val isSel = selectedDay == date
-                            val isToday = date == today
-                            val rate = CompletionTally.of(evaluators, listOf(date)).rate
-                            val isDone = rate >= 0.001
-                            val isPerfect = rate >= 0.999
-
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.clickable { selectedDay = date }
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .then(
-                                            if (isDone) {
-                                                val fillColor = if (isPerfect) {
-                                                    CobaltBlue
-                                                } else {
-                                                    CobaltBlue.copy(alpha = (0.20f + rate.toFloat() * 0.6f).coerceIn(0.2f, 0.85f))
-                                                }
-                                                Modifier.background(fillColor)
-                                            } else {
-                                                Modifier.background(PageGround)
-                                            }
-                                        )
-                                        .then(
-                                            when {
-                                                isSel -> Modifier.border(2.dp, CobaltBlue, CircleShape)
-                                                isToday -> Modifier.border(1.dp, CobaltBlue.copy(alpha = 0.5f), CircleShape)
-                                                else -> Modifier
-                                            }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "$dayNum",
-                                        fontSize = 13.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = when {
-                                            isPerfect || rate >= 0.6 -> CobaltLabel
-                                            isDone -> CobaltBlue
-                                            else -> PrimaryText
-                                        }
-                                    )
-                                }
-                                if (isToday) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(3.dp)
-                                            .clip(CircleShape)
-                                            .background(CobaltBlue)
-                                    )
-                                }
-                            }
-                        } else {
-                            Box(modifier = Modifier.size(32.dp))
                         }
+                        if (week.size < 7) Spacer(Modifier.weight((7 - week.size).toFloat()))
                     }
+                }
+            }
+
+            DayList(
+                title = if (selectedDay == today) "Today" else selectedDay.format(DateTimeFormatter.ofPattern("EEEE, MMMM d", locale)),
+                days = evaluators.map { it.habit to it.statusOn(selectedDay) }.filter { it.second != DayStatus.NOT_SCHEDULED },
+                isFuture = selectedDay.isAfter(today),
+                modifier = Modifier.padding(horizontal = ScreenPadding)
+            )
+
+            AppCard(modifier = Modifier.padding(horizontal = ScreenPadding), spacing = 16.dp) {
+                SectionTitle(currentMonth.format(DateTimeFormatter.ofPattern("LLLL", locale)))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatCell(percent(stats.monthlyRate), "Completed", Modifier.weight(1f))
+                    StatCell("${stats.habitsDone}", "Check-ins", Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatCell("${stats.perfectDays}", "Perfect days", Modifier.weight(1f))
+                    StatCell(String.format(locale, "%.1f", stats.dailyAverage), "A day on average", Modifier.weight(1f))
+                }
+                RowDivider(startInset = 0.dp)
+                SectionTitle("All time")
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatCell(percent(stats.overallRate), "Completed", Modifier.weight(1f))
+                    StatCell(dayCount(stats.bestStreak), "Best streak", Modifier.weight(1f))
                 }
             }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Stats Summary Card
-        val displayedRate = (if (isShowingOverallRate) stats.overallRate else stats.monthlyRate).toFloat().coerceIn(0f, 1f)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(CardSurface)
-                .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+@Composable
+private fun MonthDay(
+    date: LocalDate,
+    tally: CompletionTally,
+    isSelected: Boolean,
+    isToday: Boolean,
+    isFuture: Boolean,
+    color: Color,
+    onClick: () -> Unit,
+    modifier: Modifier
+) {
+    val rate = tally.rate.toFloat()
+    val isPerfect = tally.scheduled > 0 && tally.done == tally.scheduled
+    val spoken = date.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())) +
+        if (tally.scheduled > 0) ", ${tally.done} of ${tally.scheduled} done" else ""
+    Box(
+        modifier = modifier
+            .height(50.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (isSelected) color.copy(alpha = 0.14f) else Color.Transparent)
+            .selectable(
+                selected = isSelected,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .semantics { contentDescription = spoken },
+        contentAlignment = Alignment.Center
+    ) {
+        ProgressRing(
+            progress = if (isPerfect) 0f else rate,
+            color = color,
+            track = if (tally.scheduled > 0 && !isPerfect) TrackSurface else Color.Transparent,
+            size = 38.dp,
+            strokeWidth = 3.dp
         ) {
-            Box(
-                modifier = Modifier.size(110.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawCircle(
-                        color = Hairline,
-                        style = Stroke(width = 8.dp.toPx())
-                    )
-                    drawArc(
-                        color = CobaltBlue,
-                        startAngle = -90f,
-                        sweepAngle = displayedRate * 360f,
-                        useCenter = false,
-                        style = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                }
+            if (isPerfect) Box(Modifier.size(36.dp).clip(CircleShape).background(color))
+            Text(
+                text = "${date.dayOfMonth}",
+                style = AppType.LabelStrong,
+                color = when {
+                    isPerfect -> Color.White
+                    isToday -> color
+                    isFuture -> MutedText
+                    else -> PrimaryText
+                },
+                modifier = Modifier.clearAndSetSemantics {}
+            )
+        }
+    }
+}
 
-                Box(
-                    modifier = Modifier
-                        .size(80.dp)
-                        .clip(CircleShape)
-                        .background(Color.White),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "${(displayedRate * 100).roundToInt()}%",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = CobaltBlue
-                        )
-                        Text(
-                            text = if (isShowingOverallRate) "Overall Rate" else "Monthly Rate",
-                            fontSize = 9.sp,
-                            color = MutedText
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .border(1.dp, Hairline, CircleShape)
-                    .clickable { isShowingOverallRate = !isShowingOverallRate }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Default.SwapHoriz, contentDescription = null, tint = SecondaryText, modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.size(4.dp))
+@Composable
+private fun DayList(title: String, days: List<Pair<Habit, DayStatus>>, isFuture: Boolean, modifier: Modifier) {
+    AppCard(modifier = modifier, padding = 0.dp) {
+        SectionTitle(title, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp)) {
+            if (days.isNotEmpty()) {
                 Text(
-                    text = if (isShowingOverallRate) "Show Monthly" else "Show Overall",
-                    fontSize = 11.sp,
-                    color = SecondaryText
+                    "${days.count { it.second == DayStatus.COMPLETED }} of ${days.count { it.second.isCounted }}",
+                    style = AppType.Label,
+                    color = MutedText
                 )
             }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiCard(modifier = Modifier.weight(1f), title = "Best Streaks", value = "${stats.bestStreak} Day")
-                KpiCard(modifier = Modifier.weight(1f), title = "Perfect Days", value = "${stats.perfectDays} Day")
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiCard(modifier = Modifier.weight(1f), title = "Habits Done", value = "${stats.habitsDone}")
-                KpiCard(modifier = Modifier.weight(1f), title = "Daily Average", value = String.format("%.1f", stats.dailyAverage))
-            }
         }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Done Today Card
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(CardSurface)
-                .padding(14.dp)
-        ) {
+        if (days.isEmpty()) {
+            Text(
+                text = if (isFuture) "This day hasn't started yet." else "No habits were due on this day.",
+                style = AppType.Label,
+                color = SecondaryText,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+            )
+        }
+        days.forEach { (habit, status) ->
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                HabitIconTile(habit, size = 36.dp)
                 Text(
-                    text = if (selectedDay == today) "Done Today" else "Done on ${selectedDay.format(DateTimeFormatter.ofPattern("MMM d"))}",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = PrimaryText
+                    habit.title,
+                    style = AppType.BodyStrong,
+                    color = PrimaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
-                Text("${completedHabitsForSelectedDay.size} completed", fontSize = 12.sp, color = MutedText)
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            if (completedHabitsForSelectedDay.isEmpty() && slippedHabitsForSelectedDay.isEmpty()) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    CalendarCalmIllustration(size = 52.dp)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "No habits data for this date",
-                        fontSize = 13.sp,
-                        color = MutedText
-                    )
+                val (label, icon, tint) = when (status) {
+                    DayStatus.COMPLETED -> Triple(if (habit.habitType == HabitType.QUIT) "On track" else "Done", Icons.Rounded.CheckCircle, habit.color.color)
+                    DayStatus.SLIPPED -> Triple("Slipped", Icons.Rounded.Cancel, NegativeRed)
+                    DayStatus.SKIPPED -> Triple("Skipped", Icons.Rounded.RemoveCircle, MutedText)
+                    else -> Triple("Not done", Icons.Rounded.RadioButtonUnchecked, MutedText)
                 }
-            } else {
-                completedHabitsForSelectedDay.forEach { habit ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(PageGround),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(HabitIconResolver.iconFor(habit), contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(12.dp))
-                        }
-                        Spacer(modifier = Modifier.size(10.dp))
-                        Text(
-                            text = if (habit.habitType == HabitType.QUIT) "${habit.title} (Clean)" else habit.title,
-                            fontSize = 14.sp,
-                            color = PrimaryText,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clip(CircleShape)
-                                .background(CobaltBlue),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = CobaltLabel, modifier = Modifier.size(11.dp))
-                        }
-                    }
-                }
-                slippedHabitsForSelectedDay.forEach { habit ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFDC2626).copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(HabitIconResolver.iconFor(habit), contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(12.dp))
-                        }
-                        Spacer(modifier = Modifier.size(10.dp))
-                        Text("${habit.title} (Slipped)", fontSize = 14.sp, color = Color(0xFFDC2626), modifier = Modifier.weight(1f))
-                        Text("✕", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
-                    }
-                }
+                Text(label, style = AppType.Label, color = if (status == DayStatus.SLIPPED) NegativeRed else SecondaryText)
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
             }
         }
+        if (days.isNotEmpty()) Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -603,19 +365,3 @@ private data class CalendarComputedStats(
     val habitsDone: Int,
     val dailyAverage: Double
 )
-
-@Composable
-private fun KpiCard(modifier: Modifier = Modifier, title: String, value: String) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color.White)
-            .padding(10.dp)
-    ) {
-        Column {
-            Text(title, fontSize = 11.sp, color = MutedText)
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(value, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, color = PrimaryText)
-        }
-    }
-}

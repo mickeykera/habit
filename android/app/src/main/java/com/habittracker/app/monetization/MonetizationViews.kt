@@ -1,5 +1,7 @@
 package com.habittracker.app.monetization
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,32 +16,26 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.WorkspacePremium
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MonitorHeart
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -54,34 +50,44 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.LoadAdError
 import com.habittracker.app.config.AppConfig
+import com.habittracker.app.domain.HabitColor
+import com.habittracker.app.domain.color
 import com.habittracker.app.service.SupabaseSyncService
+import com.habittracker.app.theme.AppType
 import com.habittracker.app.theme.CardSurface
 import com.habittracker.app.theme.CobaltBlue
-import com.habittracker.app.theme.CobaltLabel
-import com.habittracker.app.theme.ElectricBlueBright
-import com.habittracker.app.theme.Hairline
-import com.habittracker.app.theme.InverseSurface
-import com.habittracker.app.theme.InverseText
+import com.habittracker.app.theme.FieldSurface
 import com.habittracker.app.theme.MutedText
-import com.habittracker.app.theme.NavyElevated
-import com.habittracker.app.theme.NavySurface
-import com.habittracker.app.theme.NavyTrack
 import com.habittracker.app.theme.PageGround
 import com.habittracker.app.theme.PrimaryText
 import com.habittracker.app.theme.SecondaryText
+import com.habittracker.app.ui.components.AppCard
+import com.habittracker.app.ui.components.AppDialog
+import com.habittracker.app.ui.components.AppIconButton
+import com.habittracker.app.ui.components.AppTextField
+import com.habittracker.app.ui.components.CardShape
+import com.habittracker.app.ui.components.FullScreenDialog
+import com.habittracker.app.ui.components.FullScreenPage
+import com.habittracker.app.ui.components.IconTile
+import com.habittracker.app.ui.components.PrimaryButton
+import com.habittracker.app.ui.components.ProgressRing
+import com.habittracker.app.ui.components.QuietButton
+import com.habittracker.app.ui.components.RowDivider
+import com.habittracker.app.ui.components.ScreenPadding
+import com.habittracker.app.ui.components.SecondaryButton
+import com.habittracker.app.ui.components.SectionTitle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -99,41 +105,19 @@ fun BannerAdBar(
         modifier = modifier
             .fillMaxWidth()
             .height(52.dp)
-            .background(CardSurface)
-            .border(0.5.dp, Hairline),
+            .background(FieldSurface),
         contentAlignment = Alignment.Center
     ) {
         if (!adFilled) {
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onUpgradeClick() }
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .fillMaxSize()
+                    .clickable(role = Role.Button, onClick = onUpgradeClick)
+                    .padding(horizontal = ScreenPadding),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(InverseSurface)
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
-                    ) {
-                        Text("AD", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = InverseText)
-                    }
-                    Spacer(modifier = Modifier.size(8.dp))
-                    Text(
-                        text = "HabitTracker Free · Upgrade to remove ads",
-                        fontSize = 12.sp,
-                        color = SecondaryText
-                    )
-                }
-                Text(
-                    text = "Go Pro",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = CobaltBlue
-                )
+                Text("Remove all ads", style = AppType.Label, color = SecondaryText, maxLines = 1, modifier = Modifier.weight(1f))
+                Text("See Pro", style = AppType.LabelStrong, color = CobaltBlue)
             }
         }
 
@@ -196,94 +180,37 @@ fun HabitAdGateDialog(
         return
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = PageGround,
-        shape = RoundedCornerShape(14.dp),
-        title = {
-            Text(
-                text = "Watch an Ad to Add Habit",
-                fontSize = 19.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = PrimaryText
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Choose how you'd like to unlock adding habits, or subscribe to remove all ads.",
-                    fontSize = 13.sp,
-                    color = SecondaryText
+    AppDialog(
+        title = "Save this habit",
+        message = "The free version is paid for by ads. Watch one to add this habit, or go Pro and never see them.",
+        onDismiss = onDismiss,
+        buttons = {
+            PrimaryButton("Watch a short ad", icon = Icons.Rounded.PlayArrow, onClick = {
+                val shown = adManager.showInterstitialIfLoaded(activity) {
+                    onUnlockSingleHabit()
+                }
+                if (!shown) {
+                    activeAdMode = HabitAdMode.ONE_HABIT_SKIPPABLE
+                }
+            })
+            SecondaryButton("Watch 30 seconds, add 3 habits", onClick = {
+                val shown = adManager.showRewardedIfLoaded(
+                    activity = activity,
+                    onRewardEarned = {
+                        adManager.grantThreeHabitPackAfterCurrent()
+                        onUnlockThreeHabits()
+                    },
+                    onDismissedWithoutReward = {
+                        // Require full 30s watch to unlock 3 habits
+                    }
                 )
-
-                Button(
-                    onClick = {
-                        val shown = adManager.showInterstitialIfLoaded(activity) {
-                            onUnlockSingleHabit()
-                        }
-                        if (!shown) {
-                            activeAdMode = HabitAdMode.ONE_HABIT_SKIPPABLE
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = CobaltLabel, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.size(6.dp))
-                    Text(
-                        text = "Add 1 Habit (5s Skippable Ad)",
-                        color = CobaltLabel,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                if (!shown) {
+                    activeAdMode = HabitAdMode.THREE_HABITS_UNSKIPPABLE
                 }
-
-                OutlinedButton(
-                    onClick = {
-                        val shown = adManager.showRewardedIfLoaded(
-                            activity = activity,
-                            onRewardEarned = {
-                                adManager.grantThreeHabitPackAfterCurrent()
-                                onUnlockThreeHabits()
-                            },
-                            onDismissedWithoutReward = {
-                                // Require full 30s watch to unlock 3 habits
-                            }
-                        )
-                        if (!shown) {
-                            activeAdMode = HabitAdMode.THREE_HABITS_UNSKIPPABLE
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(Icons.Default.Lock, contentDescription = null, tint = PrimaryText, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.size(6.dp))
-                    Text(
-                        text = "Add 3 Habits Ad-Free (30s Unskippable)",
-                        color = PrimaryText,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-
-                TextButton(
-                    onClick = onOpenSubscription,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.size(6.dp))
-                    Text("Go Ad-Free with Pro Subscription", color = CobaltBlue, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = MutedText)
-            }
-        },
-        confirmButton = {}
+            })
+            QuietButton("See Pro", onClick = onOpenSubscription)
+            QuietButton("Don't save", onClick = onDismiss, color = SecondaryText)
+        }
     )
 }
 
@@ -303,133 +230,46 @@ private fun TimedHabitAdOverlay(
         }
     }
 
-    Dialog(
-        onDismissRequest = { if (canSkipOrClose) onCancel() },
-        properties = DialogProperties(
-            dismissOnBackPress = canSkipOrClose,
-            dismissOnClickOutside = false,
-            usePlatformDefaultWidth = false
-        )
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(NavySurface)
-                .padding(24.dp)
+    FullScreenDialog(onBack = { if (canSkipOrClose) onCancel() }) {
+        Column(
+            modifier = Modifier.fillMaxSize().background(PageGround).safeDrawingPadding().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            ProgressRing(
+                progress = (mode.durationSeconds - secondsLeft).toFloat() / mode.durationSeconds,
+                color = CobaltBlue,
+                size = 144.dp,
+                strokeWidth = 10.dp
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = if (mode.isSkippableAfter5s) {
-                            if (canSkipOrClose) "Skippable Ad · Ready" else "Skippable in ${secondsLeft}s"
-                        } else {
-                            if (canSkipOrClose) "30s Ad Complete" else "Unskippable Ad · ${secondsLeft}s"
-                        },
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
-
                 if (canSkipOrClose) {
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(CobaltBlue)
-                            .clickable { onCompleted() }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (mode.isSkippableAfter5s) "Skip & Save Habit" else "Claim 3 Habits",
-                            color = CobaltLabel,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.size(4.dp))
-                        Icon(Icons.Default.Close, contentDescription = "Continue", tint = CobaltLabel, modifier = Modifier.size(14.dp))
-                    }
+                    Icon(Icons.Rounded.Check, contentDescription = null, tint = CobaltBlue, modifier = Modifier.size(52.dp))
                 } else {
-                    Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = "Locked",
-                        tint = Color.White.copy(alpha = 0.5f),
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Text("$secondsLeft", style = AppType.Figure, color = PrimaryText)
                 }
             }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.Center)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(NavyElevated)
-                    .border(1.dp, NavyTrack, RoundedCornerShape(16.dp))
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "SPONSORED",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = ElectricBlueBright
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = if (mode == HabitAdMode.ONE_HABIT_SKIPPABLE) {
-                        "Unlocking 1 New Habit"
-                    } else {
-                        "Unlocking 3 Ad-Free Habits"
-                    },
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = InverseText
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = if (mode == HabitAdMode.ONE_HABIT_SKIPPABLE) {
-                        "You can skip this ad after 5 seconds to save your habit."
-                    } else {
-                        "Watch the full 30-second ad to add this habit plus your next 2 habits without any ads."
-                    },
-                    fontSize = 13.sp,
-                    color = InverseText.copy(alpha = 0.78f)
-                )
-                Spacer(modifier = Modifier.height(20.dp))
-                LinearProgressIndicator(
-                    progress = { (mode.durationSeconds - secondsLeft).toFloat() / mode.durationSeconds.toFloat() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(CircleShape),
-                    color = ElectricBlueBright,
-                    trackColor = NavyTrack
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = if (canSkipOrClose) "Unlocked! Tap the button above to continue." else "${secondsLeft}s remaining",
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = InverseText.copy(alpha = 0.84f)
-                )
-            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = if (canSkipOrClose) "Thanks for waiting" else "No ad available right now",
+                style = AppType.Heading,
+                color = PrimaryText
+            )
+            Text(
+                text = when {
+                    !canSkipOrClose -> "Your habit is ready in a moment."
+                    mode == HabitAdMode.ONE_HABIT_SKIPPABLE -> "You can save your habit now."
+                    else -> "You can save this habit and two more without ads."
+                },
+                style = AppType.Label,
+                color = SecondaryText,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(12.dp))
+            PrimaryButton("Save habit", onClick = onCompleted, enabled = canSkipOrClose)
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SubscriptionPaywallDialog(
     subscriptionManager: SubscriptionManager,
@@ -448,131 +288,84 @@ fun SubscriptionPaywallDialog(
         ?.subscriptionOfferDetails?.firstOrNull()?.pricingPhases?.pricingPhaseList?.firstOrNull()?.formattedPrice
         ?: "$19.99 / year"
 
-    val proPerks = remember {
+    val perks = remember {
         listOf(
-            "Yearly Chart",
-            "Habit Reports",
-            "HRV Chart",
-            "Mood Chart",
-            "Stress Calendar Summary",
-            "Habit Tags",
-            "Cloud Sync",
-            "SafeLock",
-            "More Habit Charts",
-            "Wallpapers",
-            "Skip Habits",
-            "All Future Features",
-            "Zero Ads & Unlimited Habits"
+            Triple(Icons.Rounded.Block, "No ads", "Add as many habits as you like"),
+            Triple(Icons.Rounded.CalendarMonth, "Yearly report", "Your whole year on one page"),
+            Triple(Icons.AutoMirrored.Rounded.TrendingUp, "Trends", "Eight weeks of every habit"),
+            Triple(Icons.Rounded.SkipNext, "Skip days", "Rest without losing your streak"),
+            Triple(Icons.AutoMirrored.Rounded.Label, "Tags", "Sort and find habits your way"),
+            Triple(Icons.Rounded.MonitorHeart, "Mood and stress charts", "With heart rate variability"),
+            Triple(Icons.Rounded.Lock, "PIN lock", "Keep your habits private"),
+            Triple(Icons.Rounded.Palette, "Backgrounds", "Four more colours")
         )
     }
+    var yearly by remember { mutableStateOf(true) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = PageGround,
-        shape = RoundedCornerShape(14.dp),
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(NavySurface),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = ElectricBlueBright, modifier = Modifier.size(18.dp))
-                }
-                Spacer(modifier = Modifier.size(10.dp))
-                Text("HabitTracker Pro", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = PrimaryText)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (isSubscribed) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF10B981))
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text("You have an active Pro subscription. All features & ad-free mode are unlocked!", fontSize = 14.sp, color = PrimaryText)
+    FullScreenPage(
+        title = "HabitTracker Pro",
+        onBack = onDismiss,
+        closes = true,
+        footer = {
+            statusMessage?.let { Text(it, style = AppType.Label, color = SecondaryText) }
+            if (isSubscribed) {
+                SecondaryButton("Check my subscription", onClick = { subscriptionManager.restorePurchases() })
+            } else {
+                PrimaryButton(if (yearly) "Get Pro for a year" else "Get Pro monthly", onClick = {
+                    if (activity != null) {
+                        subscriptionManager.launchSubscription(
+                            activity,
+                            if (yearly) AppConfig.PRO_YEARLY_PRODUCT_ID else AppConfig.PRO_MONTHLY_PRODUCT_ID
+                        )
                     }
-                } else {
-                    Text(
-                        "Unlock every analytics suite, health chart, customization & cloud backup with zero ads:",
-                        fontSize = 13.sp,
-                        color = SecondaryText
-                    )
-                }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    proPerks.forEach { perk ->
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(CardSurface)
-                                .border(1.dp, Hairline, RoundedCornerShape(6.dp))
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text("✓ $perk", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = PrimaryText)
-                        }
-                    }
-                }
-
-                if (isSubscribed) {
-                    TextButton(
-                        onClick = { subscriptionManager.restorePurchases() },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Refresh Account Status", color = CobaltBlue, fontSize = 13.sp)
-                    }
-                } else {
-                    Button(
-                        onClick = {
-                            if (activity != null) {
-                                subscriptionManager.launchSubscription(activity, AppConfig.PRO_YEARLY_PRODUCT_ID)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Yearly Pro · $yearlyPrice (Best Value)", color = CobaltLabel, fontWeight = FontWeight.SemiBold)
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            if (activity != null) {
-                                subscriptionManager.launchSubscription(activity, AppConfig.PRO_MONTHLY_PRODUCT_ID)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Monthly Pro · $monthlyPrice", color = PrimaryText, fontWeight = FontWeight.Medium)
-                    }
-
-                    TextButton(
-                        onClick = { subscriptionManager.restorePurchases() },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Restore Purchases", color = CobaltBlue, fontSize = 13.sp)
-                    }
-                }
-
-                statusMessage?.let { msg ->
-                    Text(msg, fontSize = 12.sp, color = MutedText)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close", color = MutedText)
+                })
+                QuietButton("Restore a purchase", onClick = { subscriptionManager.restorePurchases() })
             }
         }
-    )
+    ) {
+        Text(
+            text = if (isSubscribed) "Pro is active. Everything below is yours." else "Everything in the app, without ads.",
+            style = AppType.Body,
+            color = SecondaryText
+        )
+        if (!isSubscribed) {
+            Row(
+                modifier = Modifier.height(IntrinsicSize.Min).selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PlanOption("Yearly", yearlyPrice, "Best value", yearly, Modifier.weight(1f).fillMaxHeight()) { yearly = true }
+                PlanOption("Monthly", monthlyPrice, "Cancel anytime", !yearly, Modifier.weight(1f).fillMaxHeight()) { yearly = false }
+            }
+        }
+        AppCard(spacing = 14.dp) {
+            perks.forEachIndexed { index, (icon, title, hint) ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    IconTile(icon, HabitColor.entries[index % HabitColor.entries.size].color, 40.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(title, style = AppType.BodyStrong, color = PrimaryText)
+                        Text(hint, style = AppType.Label, color = SecondaryText)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlanOption(name: String, price: String, hint: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier = modifier
+            .clip(CardShape)
+            .background(CardSurface)
+            .border(2.dp, if (selected) CobaltBlue else Color.Transparent, CardShape)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(name, style = AppType.LabelStrong, color = if (selected) CobaltBlue else SecondaryText)
+        Text(price, style = AppType.Section, color = PrimaryText)
+        Text(hint, style = AppType.Label, color = MutedText)
+    }
 }
 
 @Composable
@@ -594,152 +387,85 @@ fun AdminProGrantsDialog(
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = PageGround,
-        shape = RoundedCornerShape(14.dp),
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = CobaltBlue)
-                Spacer(modifier = Modifier.size(8.dp))
-                Text("Grant Premium", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = PrimaryText)
+    /** Runs one change to the list and reports how it went. */
+    fun run(done: String, action: suspend () -> Result<Unit>) {
+        isBusy = true
+        feedback = null
+        scope.launch {
+            action().onSuccess {
+                subscriptionManager?.connectAndRefresh()
+                feedback = done
+            }.onFailure { err ->
+                feedback = err.message ?: "That didn't work. Check your connection and try again."
             }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = emailInput,
-                    onValueChange = { emailInput = it },
-                    label = { Text("Account email") },
-                    placeholder = { Text("name@example.com") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = noteInput,
-                    onValueChange = { noteInput = it },
-                    label = { Text("Note (optional)") },
-                    placeholder = { Text("Friend / VIP") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Button(
-                    onClick = {
-                        val target = emailInput.trim()
-                        if (target.isBlank()) return@Button
-                        isBusy = true
-                        feedback = null
-                        scope.launch {
-                            val res = syncService.grantPro(target, noteInput)
-                            res.onSuccess {
-                                subscriptionManager?.connectAndRefresh()
-                                emailInput = ""
-                                noteInput = ""
-                                feedback = "Granted Premium to ${target.lowercase()}."
-                            }.onFailure { err ->
-                                feedback = err.message ?: "Failed to grant Premium."
-                            }
-                            isBusy = false
-                        }
-                    },
-                    enabled = !isBusy && emailInput.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = CobaltBlue),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(if (isBusy) "Updating..." else "Grant Lifetime Premium", color = CobaltLabel, fontWeight = FontWeight.SemiBold)
-                }
+            isBusy = false
+        }
+    }
 
-                if (syncService.currentUserEmail.isNotBlank()) {
-                    TextButton(
-                        onClick = {
-                            val mine = syncService.currentUserEmail
-                            isBusy = true
-                            feedback = null
-                            scope.launch {
-                                syncService.grantPro(mine, "Owner").onSuccess {
-                                    subscriptionManager?.connectAndRefresh()
-                                    feedback = "Granted Premium to $mine."
-                                }.onFailure { err ->
-                                    feedback = err.message
-                                }
-                                isBusy = false
-                            }
-                        },
-                        enabled = !isBusy,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Grant to My Email (${syncService.currentUserEmail})", color = CobaltBlue, fontSize = 12.sp)
-                    }
-                }
-
-                feedback?.let { msg ->
-                    Text(msg, fontSize = 12.sp, color = CobaltBlue)
-                }
-
-                Text(
-                    text = "Granted Accounts (${grants.size})",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = PrimaryText
-                )
-
-                if (grants.isEmpty()) {
-                    Text("No granted accounts yet.", fontSize = 12.sp, color = MutedText)
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 180.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(grants, key = { it.email }) { grant ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(CardSurface)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(grant.email, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = PrimaryText)
-                                    Text(
-                                        text = if (grant.grantAdmin) "Admin · Lifetime Pro" else (grant.note ?: "Complimentary Pro"),
-                                        fontSize = 11.sp,
-                                        color = MutedText
-                                    )
-                                }
-                                if (!grant.grantAdmin) {
-                                    IconButton(
-                                        onClick = {
-                                            isBusy = true
-                                            feedback = null
-                                            scope.launch {
-                                                syncService.revokePro(grant.email).onSuccess {
-                                                    subscriptionManager?.connectAndRefresh()
-                                                    feedback = "Revoked Premium from ${grant.email}."
-                                                }.onFailure { err ->
-                                                    feedback = err.message
-                                                }
-                                                isBusy = false
-                                            }
-                                        },
-                                        enabled = !isBusy
-                                    ) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Revoke", tint = MutedText, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
+    FullScreenPage(title = "Give someone Pro", onBack = onDismiss) {
+        AppCard(spacing = 14.dp) {
+            AppTextField(
+                value = emailInput,
+                onValueChange = { emailInput = it },
+                label = "Account email",
+                placeholder = "name@example.com",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrect = false)
+            )
+            AppTextField(value = noteInput, onValueChange = { noteInput = it }, label = "Note (optional)", placeholder = "Friend")
+            PrimaryButton(
+                label = if (isBusy) "Saving…" else "Give lifetime Pro",
+                enabled = !isBusy && emailInput.isNotBlank(),
+                onClick = {
+                    val target = emailInput.trim()
+                    val note = noteInput
+                    run("${target.lowercase()} now has Pro.") {
+                        syncService.grantPro(target, note).onSuccess {
+                            emailInput = ""
+                            noteInput = ""
                         }
                     }
                 }
+            )
+            if (syncService.currentUserEmail.isNotBlank()) {
+                val mine = syncService.currentUserEmail
+                QuietButton("Give it to my own account", enabled = !isBusy, onClick = {
+                    run("$mine now has Pro.") { syncService.grantPro(mine, "Owner") }
+                })
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Done", color = CobaltBlue)
+            feedback?.let { Text(it, style = AppType.Label, color = SecondaryText) }
+        }
+
+        SectionTitle("People with Pro") { Text("${grants.size}", style = AppType.Label, color = MutedText) }
+        if (grants.isEmpty()) {
+            Text("Nobody yet.", style = AppType.Label, color = SecondaryText)
+        } else {
+            AppCard(padding = 0.dp) {
+                grants.forEachIndexed { index, grant ->
+                    if (index > 0) RowDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(grant.email, style = AppType.BodyStrong, color = PrimaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = if (grant.grantAdmin) "Admin" else grant.note?.takeIf { it.isNotBlank() } ?: "Lifetime Pro",
+                                style = AppType.Label,
+                                color = MutedText
+                            )
+                        }
+                        if (!grant.grantAdmin) {
+                            AppIconButton(
+                                Icons.Rounded.Delete,
+                                "Take Pro away from ${grant.email}",
+                                enabled = !isBusy,
+                                tint = MutedText,
+                                onClick = { run("${grant.email} no longer has Pro.") { syncService.revokePro(grant.email) } }
+                            )
+                        }
+                    }
+                }
             }
         }
-    )
+    }
 }
