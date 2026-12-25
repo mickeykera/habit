@@ -29,18 +29,21 @@ android {
     }
 
     signingConfigs {
-        create("release") {
-            storeFile = file("${project.projectDir}/release.keystore")
-            storePassword = "habittracker"
-            keyAlias = "habittracker"
-            keyPassword = "habittracker"
+        // The key and its password are never in the repo; the build gets them from GitHub's secrets
+        System.getenv("ANDROID_KEYSTORE_FILE")?.let { keystorePath ->
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = "habittracker"
+                keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            }
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
