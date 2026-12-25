@@ -375,7 +375,7 @@ fun SettingsScreen(
                     },
                     onClick = onOpenPaywall
                 )
-                if (isAuthenticated && isAdmin) {
+                if (isAuthenticated && isAdmin && syncService.canGivePro) {
                     RowDivider(66.dp)
                     NavRow(Icons.Rounded.PersonAdd, "Give someone Pro", onClick = { openPage = SettingsPage.ADMIN }, tint = HabitColor.VIOLET.color)
                 }

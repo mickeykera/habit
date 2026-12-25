@@ -601,16 +601,21 @@ final class SupabaseSyncService {
         return resolved
     }
 
-    /// Load all complimentary Pro grants (admin only).
+    /// Other admin accounts get Pro, but only the owner can give it away.
+    var canGivePro: Bool {
+        isAuthenticated && isAdmin && AppConfig.isOwnerEmail(currentUserEmail)
+    }
+
+    /// Load all complimentary Pro grants (owner only).
     func loadProGrants() async throws {
-        guard let client, isAuthenticated, isAdmin else { return }
+        guard let client, canGivePro else { return }
         let rows = try await Self.selectAllProGrants(client: client)
         self.proGrants = rows
     }
 
-    /// Grant complimentary lifetime Pro to an email address (admin only).
+    /// Grant complimentary lifetime Pro to an email address (owner only).
     func grantPro(toEmail email: String, note: String? = nil) async throws {
-        guard let client, isAuthenticated, isAdmin else {
+        guard let client, canGivePro else {
             throw SyncError.adminRequired
         }
         let normalized = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -631,9 +636,9 @@ final class SupabaseSyncService {
         try await loadProGrants()
     }
 
-    /// Revoke complimentary Pro from an email address (admin only).
+    /// Revoke complimentary Pro from an email address (owner only).
     func revokePro(forEmail email: String) async throws {
-        guard let client, isAuthenticated, isAdmin else {
+        guard let client, canGivePro else {
             throw SyncError.adminRequired
         }
         let normalized = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1335,7 +1340,7 @@ final class SupabaseSyncService {
             case .notSignedIn: "Sign in to use cloud features."
             case .friendNotFound: "No user found with that friend code."
             case .cannotAddSelf: "You can't add yourself as a friend."
-            case .adminRequired: "Only admin accounts can manage Pro grants."
+            case .adminRequired: "Only the owner's account can give or remove Pro."
             case .invalidEmail: "Please enter a valid email address."
             }
         }

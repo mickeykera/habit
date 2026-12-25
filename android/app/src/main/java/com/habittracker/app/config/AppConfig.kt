@@ -27,8 +27,13 @@ object AppConfig {
     const val PRO_MONTHLY_PRODUCT_ID: String = "habittracker_pro_monthly"
     const val PRO_YEARLY_PRODUCT_ID: String = "habittracker_pro_yearly"
 
+    /** The only account that can see and use "Give someone Pro". */
+    const val OWNER_EMAIL: String = "owner@example.com"
+
+    fun isOwnerEmail(email: String?): Boolean = email?.trim()?.lowercase() == OWNER_EMAIL
+
     // Add emails here (or inject via CI secret PRO_VIP_EMAILS) to grant ad-free Pro to specific accounts.
-    val COMPLIMENTARY_PRO_EMAILS: List<String> = listOf("owner@example.com")
+    val COMPLIMENTARY_PRO_EMAILS: List<String> = listOf(OWNER_EMAIL)
 
     fun isComplimentaryProEmail(email: String?): Boolean {
         val normalized = email?.trim()?.lowercase().orEmpty()

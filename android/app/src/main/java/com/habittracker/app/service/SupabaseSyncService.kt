@@ -465,9 +465,13 @@ class SupabaseSyncService(context: Context) {
         resolved
     }
 
+    /** Other admin accounts get Pro, but only the owner can give it away. */
+    val canGivePro: Boolean
+        get() = isAuthenticated && isAdmin && AppConfig.isOwnerEmail(currentUserEmail)
+
     suspend fun loadProGrants(): Result<List<ProGrantRow>> = withContext(Dispatchers.IO) {
-        if (!ensureSession() || !isAdmin) {
-            return@withContext Result.failure(Exception("Admin access required."))
+        if (!ensureSession() || !canGivePro) {
+            return@withContext Result.failure(Exception("Only the owner's account can give or remove Pro."))
         }
         try {
             val endpoint = "$supabaseUrl/rest/v1/pro_grants?select=email,expires_at,grant_admin,note,granted_at&order=granted_at.desc"
@@ -506,8 +510,8 @@ class SupabaseSyncService(context: Context) {
     }
 
     suspend fun grantPro(email: String, note: String? = null): Result<Unit> = withContext(Dispatchers.IO) {
-        if (!ensureSession() || !isAdmin) {
-            return@withContext Result.failure(Exception("Only admin accounts can manage Pro grants."))
+        if (!ensureSession() || !canGivePro) {
+            return@withContext Result.failure(Exception("Only the owner's account can give or remove Pro."))
         }
         val normalized = email.trim().lowercase()
         if (normalized.isBlank() || !normalized.contains("@")) {
@@ -547,8 +551,8 @@ class SupabaseSyncService(context: Context) {
     }
 
     suspend fun revokePro(email: String): Result<Unit> = withContext(Dispatchers.IO) {
-        if (!ensureSession() || !isAdmin) {
-            return@withContext Result.failure(Exception("Only admin accounts can manage Pro grants."))
+        if (!ensureSession() || !canGivePro) {
+            return@withContext Result.failure(Exception("Only the owner's account can give or remove Pro."))
         }
         val normalized = email.trim().lowercase()
         if (normalized.isBlank()) return@withContext Result.success(Unit)

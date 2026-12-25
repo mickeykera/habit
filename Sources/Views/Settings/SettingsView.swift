@@ -168,7 +168,7 @@ struct SettingsView: View {
     private var proPanel: some View {
         FormPanel {
             NavRow(icon: "crown.fill", title: "HabitTracker Pro", hint: proHint, tint: HabitColor.amber.color) { page = .pro }
-            if syncService.isAuthenticated && syncService.isAdmin {
+            if syncService.canGivePro {
                 RowDivider(startInset: 66)
                 NavRow(icon: "person.badge.plus", title: "Give someone Pro", tint: HabitColor.violet.color) { page = .admin }
             }
